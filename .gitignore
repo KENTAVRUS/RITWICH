@@ -1,0 +1,42 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+/.work/
+/release/
+/codex-switcher-main (1)/
+
+# Editor directories and files
+.vscode
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+/release-codex/
+/Downloads/
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.sqlite*
+*.jsonl
+auth.json
+accounts.json
+*.zip
+*.exe
+*.msi
+.codex

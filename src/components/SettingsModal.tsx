@@ -1,0 +1,323 @@
+import { CHECK_FOR_UPDATES_EVENT } from "./UpdateChecker";
+import { QuotaMeter } from "./UsageBar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { KEEP_MINIMIZED_STORAGE_KEY, readKeepMinimized, type DesktopReopenPreference } from "../lib/desktopReopen";
+import type { CodexClosePreference } from "../lib/codexClosePreference";
+import type { useCodexClosePreference } from "../hooks/useCodexClosePreference";
+import type { useDesktopReopen } from "../hooks/useDesktopReopen";
+import { invokeBackend, isTauriRuntime } from "../lib/platform";
+type TrayTitle = { limits: "auto" | "session" | "week" | "both" };
+import type { DockDisplayMode } from "../types";
+
+type TrayDisplayMode = "icon_and_session" | "active_usage_text" | "hidden";
+interface DisplaySettings {
+  tray_display_mode: TrayDisplayMode;
+  dock_display_mode: DockDisplayMode | null;
+  tray_title: TrayTitle | null;
+}
+
+interface CloseChoices {
+  close: ReturnType<typeof useCodexClosePreference>;
+  reopen: ReturnType<typeof useDesktopReopen>;
+}
+
+const SELECT_CLASS_NAME = "w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
+
+function SectionHeading({ children }: { children: string }) {
+  return (
+    <h3 className="border-t border-gray-100 pt-4 text-base font-semibold text-gray-900 first:border-t-0 first:pt-0 dark:border-gray-800 dark:text-gray-100">
+      {children}
+    </h3>
+  );
+}
+
+/** How an app is closed, and whether it opens again if there is a choice. */
+function CloseSettings({ appName, choices, savePreference, reopenHint }: {
+  appName: string;
+  choices: Pick<CloseChoices, "close"> & Partial<CloseChoices>;
+  savePreference: (save: () => void) => void;
+  reopenHint?: string;
+}) {
+  const { close, reopen } = choices;
+  const closeId = `${appName.toLowerCase()}-close-preference`;
+  const reopenId = `${appName.toLowerCase()}-reopen-preference`;
+  return (
+    <>
+      <label htmlFor={closeId} className="block text-sm font-medium text-gray-900 dark:text-gray-100">
+        Способ закрытия {appName}
+      </label>
+      <select id={closeId} value={close.preference} onChange={(event) => savePreference(() => close.savePreference((event.target.value || null) as CodexClosePreference | null))} className={SELECT_CLASS_NAME}>
+        <option value="ask">Спрашивать каждый раз</option>
+        <option value="graceful">Обычное закрытие</option>
+        <option value="force">Принудительное закрытие</option>
+      </select>
+      <p className="text-sm text-gray-500 dark:text-gray-400">
+        При обычном закрытии {appName} успевает завершить работу. При принудительном закрытии можно потерять несохранённые данные.
+      </p>
+      {reopen && <>
+      <label htmlFor={reopenId} className="block text-sm font-medium text-gray-900 dark:text-gray-100">
+        Снова открыть {appName} после закрытия
+      </label>
+      <select id={reopenId} value={reopen.preference} onChange={(event) => savePreference(() => reopen.savePreference((event.target.value || null) as DesktopReopenPreference | null))} className={SELECT_CLASS_NAME}>
+        <option value="ask">Спрашивать каждый раз</option>
+        <option value="always">Открывать снова</option>
+        <option value="never">Оставлять закрытым</option>
+      </select>
+      <p className="text-sm text-gray-500 dark:text-gray-400">{reopenHint}</p>
+      </>}
+    </>
+  );
+}
+
+interface SettingsModalProps {
+  outline: string;
+  onOutlineChange: (value: string) => void;
+  meterStyle: string;
+  onMeterChange: (value: string) => void;
+  /** Its settings are shown below the general ones. */
+  codex: CloseChoices;
+  savePreference: (save: () => void) => void;
+  autoResumeSessions: boolean;
+  onAutoResumeSessionsChange: (value: boolean) => void;
+  autoSwitchEnabled: boolean;
+  onAutoSwitchEnabledChange: (value: boolean) => void;
+  onClose: () => void;
+}
+
+export function SettingsModal({
+  outline, onOutlineChange, meterStyle, onMeterChange,
+  codex,
+  savePreference,
+  autoResumeSessions,
+  onAutoResumeSessionsChange,
+  autoSwitchEnabled,
+  onAutoSwitchEnabledChange,
+  onClose,
+}: SettingsModalProps) {
+  const [displaySettings, setDisplaySettings] = useState<DisplaySettings | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [keepMinimized, setKeepMinimized] = useState(readKeepMinimized);
+  const [minimizedError, setMinimizedError] = useState(false);
+  const requestId = useRef(0);
+  const desktop = isTauriRuntime();
+
+  useEffect(() => {
+    if (!desktop) return;
+    let active = true;
+    void import("@tauri-apps/api/app")
+      .then(({ getVersion }) => getVersion())
+      .then((version) => { if (active) setAppVersion(version); })
+      .catch((err) => console.error("Failed to read app version:", err));
+    return () => { active = false; };
+  }, [desktop]);
+
+  const saveKeepMinimized = (enabled: boolean) => {
+    try {
+      window.localStorage.setItem(KEEP_MINIMIZED_STORAGE_KEY, String(enabled));
+      setKeepMinimized(enabled);
+      setMinimizedError(false);
+    } catch {
+      setMinimizedError(true);
+    }
+  };
+
+
+  const loadDisplaySettings = useCallback(async () => {
+    const currentRequest = ++requestId.current;
+    try {
+      const settings = await invokeBackend<DisplaySettings>("get_display_settings");
+      if (currentRequest === requestId.current) {
+        setDisplaySettings(settings);
+        setError(null);
+      }
+    } catch (err) {
+      if (currentRequest === requestId.current) setError(String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      const stop = await listen("app-settings-changed", () => {
+        void loadDisplaySettings();
+      });
+      if (disposed) stop();
+      else {
+        unlisten = stop;
+        void loadDisplaySettings();
+      }
+    }).catch((err) => {
+      if (!disposed) setError(String(err));
+    });
+    return () => {
+      disposed = true;
+      requestId.current += 1;
+      unlisten?.();
+    };
+  }, [desktop, loadDisplaySettings]);
+
+  const changeDisplaySetting = async (command: string, args: Record<string, unknown>) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await invokeBackend(command, args);
+      // Changing tray visibility can also adjust the Dock mode, and vice versa.
+      await loadDisplaySettings();
+    } catch (err) {
+      requestId.current += 1;
+      setError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const trayTitle = displaySettings?.tray_display_mode === "hidden" ? null : displaySettings?.tray_title;
+  const changeTrayTitle = (change: Partial<TrayTitle>) =>
+    void changeDisplaySetting("set_tray_title", { title: { ...trayTitle, ...change } });
+
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl w-full max-w-md mx-4 shadow-xl">
+        <div className="p-5 border-b border-gray-100 dark:border-gray-800">
+          <h2 id="settings-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Настройки</h2>
+        </div>
+        <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
+          <SectionHeading>Оформление</SectionHeading>
+          <label className="rw-appearance">
+            Рамки
+            <select value={outline} onChange={event => onOutlineChange(event.target.value)}>
+              <option value="inset">Модули</option>
+              <option value="cards">Карточки</option>
+              <option value="sections">Секции</option>
+            </select>
+          </label>
+          <label className="rw-appearance">
+            Инфографика
+            <select value={meterStyle} onChange={event => onMeterChange(event.target.value)}>
+              <option value="dots">Точечная</option>
+              <option value="line">Линейная</option>
+            </select>
+          </label>
+          <div className="rw-sample rw-meta" aria-hidden="true">
+            Пример <QuotaMeter value={64} label="Пример" /> 64%
+          </div>
+          {desktop && (
+            <>
+              <SectionHeading>Общие настройки</SectionHeading>
+              {displaySettings ? (
+                <>
+                  <label htmlFor="tray-display-mode" className="block text-sm font-medium text-gray-900 dark:text-gray-100">Значок в трее</label>
+                  <select
+                    id="tray-display-mode"
+                    value={displaySettings.tray_display_mode}
+                    disabled={saving}
+                    onChange={(event) => void changeDisplaySetting("set_tray_display_mode", { mode: event.target.value })}
+                    className={SELECT_CLASS_NAME}
+                  >
+                    <option value="icon_and_session">Значок и лимиты</option>
+                    <option value="active_usage_text">Только лимиты</option>
+                    <option value="hidden">Скрыть</option>
+                  </select>
+                  {trayTitle && (
+                    <>
+                      <label htmlFor="tray-limits" className="block text-sm font-medium text-gray-900 dark:text-gray-100">Лимиты в трее</label>
+                      <select
+                        id="tray-limits"
+                        value={trayTitle.limits}
+                        disabled={saving}
+                        onChange={(event) => changeTrayTitle({ limits: event.target.value as TrayTitle["limits"] })}
+                        className={SELECT_CLASS_NAME}
+                      >
+                        <option value="auto">Автоматически</option>
+                        <option value="session">5 часов</option>
+                        <option value="week">Неделя</option>
+                        <option value="both">5 часов и неделя</option>
+                      </select>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        В трее отображается остаток выбранного лимита Codex.
+                      </p>
+                    </>
+                  )}
+                  {displaySettings.dock_display_mode !== null && (
+                    <>
+                      <label htmlFor="dock-display-mode" className="block text-sm font-medium text-gray-900 dark:text-gray-100">Dock Icon</label>
+                      <select
+                        id="dock-display-mode"
+                        value={displaySettings.dock_display_mode}
+                        disabled={saving}
+                        onChange={(event) => void changeDisplaySetting("set_dock_display_mode", { mode: event.target.value })}
+                        className={SELECT_CLASS_NAME}
+                      >
+                        <option value="show_in_dock">Show in Dock</option>
+                        <option value="menu_bar_only">Menu Bar Only</option>
+                      </select>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">At least one of the Dock or tray icons stays visible so you can reopen RITWICH.</p>
+                    </>
+                  )}
+                </>
+              ) : !error && <p className="text-sm text-gray-500 dark:text-gray-400">Загрузка настроек…</p>}
+              {error && <p role="alert" className="text-sm text-red-600 dark:text-red-300">Ошибка обновления настроек: {error}</p>}
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100">Обновления</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {appVersion ? `Версия v${appVersion}. ` : ""}Проверка при запуске и каждые 6 часов.
+                  </p>
+                </div>
+                <button className="rw-check" type="button" onClick={() => {
+                  onClose();
+                  window.dispatchEvent(new Event(CHECK_FOR_UPDATES_EVENT));
+                }}>Проверить обновления</button>
+              </div>
+            </>
+          )}
+              <SectionHeading>Настройки Codex</SectionHeading>
+              <CloseSettings
+                appName="Codex"
+                choices={codex}
+                savePreference={savePreference}
+                reopenHint="Codex в Windows и macOS откроется после успешного переключения."
+              />
+              {desktop && /Windows/i.test(navigator.userAgent) && (
+                <>
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+                    <input type="checkbox" checked={keepMinimized} onChange={(event) => saveKeepMinimized(event.target.checked)} className="h-4 w-4 accent-orange-600" />
+                    Сохранять свёрнутое состояние Codex
+                  </label>
+                  <p className="text-sm text-gray-500 dark:text-gray-400">
+                    Если перед принудительным закрытием Codex был свёрнут, он откроется на панели задач. Иначе восстановятся размер и положение окна.
+                  </p>
+                  {minimizedError && <p role="alert" className="text-sm text-red-600 dark:text-red-300">Could not save the minimized window preference.</p>}
+                </>
+              )}
+              <label className="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+                <input
+                  type="checkbox"
+                  checked={autoResumeSessions}
+                  onChange={(event) => onAutoResumeSessionsChange(event.target.checked)}
+                  className="h-4 w-4 accent-orange-600"
+                />
+                Продолжать прерванные диалоги после переключения
+              </label>
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                При повторном открытии продолжать недавние диалоги, остановленные из-за лимита. В Windows и macOS также продолжать задачи, прерванные перезапуском. RITWICH проверяет, началось ли продолжение. Завершённые диалоги и чаты в ожидании ответа пропускаются.
+              </p>
+              <label className="flex items-start gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+                <input type="checkbox" checked={autoSwitchEnabled} onChange={(event) => onAutoSwitchEnabledChange(event.target.checked)} disabled={!desktop} className="mt-0.5 h-4 w-4 shrink-0 accent-orange-600" />
+                Переключать аккаунт при исчерпании лимита
+              </label>
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                RITWICH раз в минуту проверяет лимиты и выбирает следующий сохранённый аккаунт с доступным остатком. Если запущены только поддерживаемые сеансы, Codex закроется и откроется снова независимо от настройки ручного перезапуска. Восстановление диалогов зависит от опции выше. При принудительном закрытии возможна потеря данных. Расширения Codex в VS Code также прервут работу. Пауза 5 минут после переключения или ошибки.
+              </p>
+        </div>
+        <div className="flex justify-end p-5 border-t border-gray-100 dark:border-gray-800">
+          <button onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 disabled:opacity-50">Готово</button>
+        </div>
+      </div>
+    </div>
+  );
+}
