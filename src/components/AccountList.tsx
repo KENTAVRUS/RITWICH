@@ -19,6 +19,7 @@ interface ListedAccount {
 }
 
 interface AccountListProps<T extends ListedAccount> {
+  activity?: ReactNode;
   accounts: T[];
   activeAccount: T | undefined;
   loading: boolean;
@@ -143,6 +144,7 @@ function sortAccounts<T extends ListedAccount>(accounts: T[], sort: AccountSort)
 
 export function AccountList<T extends ListedAccount>({
   accounts,
+  activity,
   activeAccount,
   loading,
   error,
@@ -266,6 +268,7 @@ export function AccountList<T extends ListedAccount>({
         </div>
       )}
 
+      <div className="rw-overview">
       {isActiveVisible && (
         <section className="rw-section">
           <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-4">
@@ -274,6 +277,9 @@ export function AccountList<T extends ListedAccount>({
           {renderCard(activeAccount)}
         </section>
       )}
+
+      {activity}
+      </div>
 
       {visibleOtherAccounts.length > 0 && (
         <section className="rw-section">

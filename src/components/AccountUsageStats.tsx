@@ -6,7 +6,7 @@ import type {
   AccountUsageStats as AccountUsageStatsInfo,
   UsageInfo,
 } from "../types";
-import { invokeBackend } from "../lib/platform";
+import { fetchAccountStats } from "../lib/accountStats";
 
 interface AccountUsageStatsProps {
   accountId: string;
@@ -336,7 +336,7 @@ export function AccountUsageStats({
 
     if (!enabled) {
       if (background) return;
-      const next = emptyStats(accountId, "Usage stats are available for ChatGPT accounts only.");
+      const next = emptyStats(accountId, "Статистика доступна только для аккаунтов ChatGPT.");
       setStats(next);
       setLoading(false);
       return;
@@ -348,9 +348,7 @@ export function AccountUsageStats({
       setLoading(true);
     }
     try {
-      const next = await invokeBackend<AccountUsageStatsInfo>("get_account_usage_stats", {
-        accountId,
-      });
+      const next = await fetchAccountStats(accountId);
       if (requestId !== requestSeq.current) return;
       if (background && (!next.available || next.error)) return;
       setStats(next);
@@ -369,21 +367,27 @@ export function AccountUsageStats({
 
   useEffect(() => {
     requestSeq.current += 1;
-    // Also a card that opens with a known usage, after another tab, loads its stats
+    // A new account must not inherit the previous request or its result.
     lastObservedUsage.current = undefined;
     backgroundInFlight.current = false;
     setStats(null);
     setLoading(false);
-  }, [accountId]);
+  }, [accountId, enabled]);
 
+  const currentStats = stats?.account_id === accountId ? stats : null;
+  const pending = enabled && !currentStats;
   useEffect(() => {
-    if (!enabled || !open || usageLoading || !usage || usage.error) return;
+    if (!enabled || !open || loading) return;
+    if (!currentStats) {
+      lastObservedUsage.current = usage;
+      void loadStats();
+      return;
+    }
+    if (usageLoading || !usage || usage.error) return;
     if (usage === lastObservedUsage.current) return;
     lastObservedUsage.current = usage;
     void loadStats(true);
-  }, [enabled, loadStats, open, usage, usageLoading]);
-
-  const currentStats = stats?.account_id === accountId ? stats : null;
+  }, [enabled, loadStats, open, usage, usageLoading, loading, currentStats]);
   const generatedAt = currentStats ? formatGeneratedAt(currentStats.generated_at) : "";
   const todayTokens = currentStats ? sumDays(currentStats.daily, 1) : null;
   const sevenDayTokens = currentStats ? sumDays(currentStats.daily, 7) : null;
@@ -396,12 +400,12 @@ export function AccountUsageStats({
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
           <p className="truncate text-[11px] text-gray-500 dark:text-gray-400">
-            {currentStats?.stats_as_of ? `Статистика на ${currentStats.stats_as_of}` : currentStats?.source ?? "ChatGPT backend"}
+            {currentStats?.stats_as_of ? `Статистика на ${currentStats.stats_as_of}` : currentStats?.source ?? "Расход токенов"}
             {generatedAt && ` · обновлено ${generatedAt}`}
           </p>
           <button
             onClick={() => void loadStats()}
-            disabled={loading || !enabled}
+            disabled={pending || loading || !enabled}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200 disabled:opacity-50 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
             title="Обновить статистику"
           >
@@ -409,11 +413,9 @@ export function AccountUsageStats({
           </button>
         </div>
 
-        {loading && !currentStats ? (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {[0, 1, 2, 3, 4].map((item) => (
-              <div key={item} className="h-16 animate-pulse rounded-lg bg-gray-100 dark:bg-gray-800" />
-            ))}
+        {pending || (loading && !currentStats?.available) ? (
+          <div role="status" className="rw-meta rounded-lg border border-dashed border-gray-200 px-3 py-3 text-xs dark:border-gray-800">
+            Загружаем статистику…
           </div>
         ) : currentStats?.available ? (
           <div className="space-y-3">
@@ -436,7 +438,7 @@ export function AccountUsageStats({
           </div>
         ) : (
           <div className="rounded-lg border border-dashed border-gray-200 px-3 py-3 text-xs text-gray-500 dark:border-gray-800 dark:text-gray-400">
-            {currentStats?.error ?? "Статистика недоступна."}
+            {enabled ? currentStats?.error || "Нет данных о расходе токенов." : "Статистика доступна только для аккаунтов ChatGPT."}
           </div>
         )}
       </div>

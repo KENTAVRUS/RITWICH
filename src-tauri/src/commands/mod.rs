@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod account_stats;
+pub mod startup;
 pub mod oauth;
 pub mod process;
 mod running_recovery;

@@ -4,8 +4,9 @@
     "windows": [
       {
         "title": "RITWICH",
-        "width": 900,
-        "height": 700,
+        "width": 1280,
+        "preventOverflow": true,
+        "height": 850,
         "minWidth": 600,
         "minHeight": 500,
         "decorations": false

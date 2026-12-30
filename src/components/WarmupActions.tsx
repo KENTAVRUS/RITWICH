@@ -55,6 +55,12 @@ export function WarmupActions({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isTimerOpen]);
 
+  const autoHint = [autoTitle, autoLabel].join(" · ");
+  const timerHint = getTimedWarmupLabel(timerEnabled, timerTimes, timerRunning)
+    .replace("Timed warming...", "Прогрев по расписанию…")
+    .replace("Timed: off", "Прогрев по расписанию выключен")
+    .replace("Timed: ", "Следующий прогрев в ");
+
   const addTime = () => {
     const [time] = normalizeTimedWarmupTimes([draft]);
     if (!time) return;
@@ -69,6 +75,7 @@ export function WarmupActions({
         onClick={onWarmupAll}
         disabled={warmingAll || warmupDisabled}
         className={`${BUTTON} bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-900/20 dark:text-amber-300 dark:hover:bg-amber-900/40`}
+        aria-label={warmingAll ? "Прогрев…" : "Прогреть все аккаунты"}
         title={warmingAll ? "Прогрев…" : "Прогреть все аккаунты"}
       >
         <span className={warmingAll ? "animate-pulse" : ""}><Glyph name="warm" /></span>
@@ -79,9 +86,10 @@ export function WarmupActions({
         disabled={autoDisabled}
         aria-pressed={autoEnabled}
         className={`${BUTTON} ${autoEnabled ? ON : OFF}`}
-        title={autoTitle}
+        title={autoHint}
+        aria-label={autoHint}
       >
-        <Glyph name="auto" /><span>{autoLabel}</span>
+        <Glyph name="auto" />
       </button>
       <div className="relative" ref={timerRef}>
         <button
@@ -89,9 +97,11 @@ export function WarmupActions({
           onClick={() => setIsTimerOpen((prev) => !prev)}
           aria-expanded={isTimerOpen}
           className={`${BUTTON} ${timerEnabled && timerTimes.length > 0 ? ON : OFF}`}
-          title="Прогрев по расписанию"
+          title={timerHint}
+          aria-label={timerHint}
+          data-scheduled={timerEnabled && timerTimes.length > 0}
         >
-          <Glyph name="timer" /><span>{getTimedWarmupLabel(timerEnabled, timerTimes, timerRunning).replace("Timed: off", "Таймер выкл.").replace("Timed: ", "Таймер ").replace("Timed warming...", "Прогрев…")}</span>
+          <Glyph name="timer" />
         </button>
         {isTimerOpen && (
           <div className="absolute right-0 z-50 mt-2 w-64 rounded-lg border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-900">

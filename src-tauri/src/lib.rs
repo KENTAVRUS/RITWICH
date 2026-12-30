@@ -29,6 +29,14 @@ use tauri::Emitter;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    if commands::startup::start_hidden() {
+        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            main.visible = false;
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -64,6 +72,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::startup::windows_startup,
             commands::get_display_settings,
             commands::set_tray_display_mode,
             commands::set_tray_title,
@@ -76,6 +85,8 @@ pub fn run() {
             add_account_from_file,
             switch_account,
             commands::switch_account_if_current,
+            commands::live_switch,
+            commands::live_desktop_available,
             commands::get_live_active_account_info,
             delete_account,
             rename_account,
@@ -116,7 +127,7 @@ pub fn run() {
             complete_close_behavior,
             ack_close_behavior_prompt,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

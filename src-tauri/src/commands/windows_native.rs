@@ -29,41 +29,12 @@ pub(crate) struct NativeProcess {
 /// Fails when a matching process is open but unreadable, or when either
 /// enumeration stops early, so callers decide with WMI instead of a partial list.
 pub(crate) fn processes_named(names: &[&str]) -> std::io::Result<Vec<NativeProcess>> {
-    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(std::io::Error::last_os_error());
-    }
-
-    let mut entries = Vec::new();
-    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
-    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-    let mut found = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
-    while found {
-        let name = from_wide(&entry.szExeFile);
-        if names.iter().any(|wanted| name.eq_ignore_ascii_case(wanted)) {
-            entries.push((name, entry.th32ProcessID));
-        }
-        found = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
-    }
-    // Read right after the call that ended the walk: only the normal end of the
-    // list means every process was seen.
-    let end = std::io::Error::last_os_error();
-    unsafe { CloseHandle(snapshot) };
-    if end.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
-        return Err(end);
-    }
-
+    let entries=process_tree(names)?;
     // Handles stay open until the titles are read, so no PID below can be
     // reused by another process in the meantime.
     let mut handles = Vec::new();
     let mut processes = Vec::new();
-    for (name, process_id) in entries {
+    for (name, process_id, _) in entries {
         let Some((handle, details)) = process_details(process_id, &name)? else {
             continue;
         };
@@ -407,4 +378,119 @@ pub(crate) fn shell_open(target: &str) -> ShellOpen {
         Err(RecvTimeoutError::Disconnected) => ShellOpen::Failed,
         Err(RecvTimeoutError::Timeout) => ShellOpen::TimedOut,
     }
+}
+
+// Keep process handles open throughout the handoff so recycled PIDs cannot match.
+pub(super) struct LiveServer {
+    pub pid: u32,
+    pub root: u32,
+    server: OwnedHandle,
+    desktop: OwnedHandle,
+}
+fn live_command(cmd:&str) -> bool {
+    let args: Vec<_> = cmd.split_whitespace().map(|a| a.trim_matches('"')).collect();
+    args.contains(&"app-server") && args.contains(&"--analytics-default-enabled")
+        && !args.contains(&"exec-server")
+        && !args.iter().enumerate().any(|(i,a)| {
+            (*a=="--listen" && args.get(i+1)!=Some(&"stdio://")) ||
+            (a.starts_with("--listen=") && *a!="--listen=stdio://")
+        })
+}
+impl LiveServer {
+    pub fn find() -> Result<Option<Self>, String> {
+        let local = std::env::var("LOCALAPPDATA").map_err(|_|"Недоступен профиль Windows.")?;
+        let prefix = format!(r"{}\openai\codex\bin\",local.to_ascii_lowercase());
+        let mut found = None;
+        let entries=process_tree(&["codex.exe","ChatGPT.exe"]).map_err(|e|format!("Список процессов недоступен: {e}"))?;
+        for (name,pid,helper_pid) in &entries {
+            if !name.eq_ignore_ascii_case("codex.exe"){continue;}
+            let server=open_process(*pid).ok_or("Недоступен процесс Codex.")?;
+            let cmd=command_line(server.as_raw_handle()).ok_or("Командная строка Codex недоступна.")?;
+            if !live_command(&cmd){continue;}
+            let err="Не удалось подтвердить, что сервер принадлежит Codex Desktop.";
+            let path=image_path(server.as_raw_handle()).ok_or(err)?.to_ascii_lowercase();
+            if !path.starts_with(&prefix)||!path.ends_with(r"\codex.exe"){return Err(err.into());}
+            let (_,_,root)=entries.iter().find(|(n,id,_)|id==helper_pid&&n.eq_ignore_ascii_case("ChatGPT.exe")).ok_or(err)?;
+            let helper=open_process(*helper_pid).ok_or(err)?;
+            let desktop=open_process(*root).ok_or(err)?;
+            let main=image_path(desktop.as_raw_handle()).ok_or(err)?;
+            if !super::process::is_windows_codex_package_chatgpt_path(&main)
+                || image_path(helper.as_raw_handle()).as_ref()!=Some(&main)
+                || !command_line(helper.as_raw_handle()).ok_or(err)?.contains("--type=utility")
+                || command_line(desktop.as_raw_handle()).ok_or(err)?.contains("--type=")
+                || found.is_some() {return Err(err.into());}
+            found=Some(Self{pid:*pid,root:*root,server,desktop});
+        }
+        Ok(found)
+    }
+    pub fn alive(&self) -> bool { !has_exited(self.server.as_raw_handle()) }
+    pub fn desktop_alive(&self) -> bool { !has_exited(self.desktop.as_raw_handle()) }
+    pub fn restart(&self) -> Result<(), String> {
+        use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE,TerminateProcess};
+        let now=Self::find()?.ok_or("Сервер уже завершён.")?;
+        if now.pid!=self.pid || now.root!=self.root || !self.desktop_alive() || !self.alive() {
+            return Err("Сервер изменился. Повтори попытку.".into());
+        }
+        let raw=unsafe {OpenProcess(PROCESS_TERMINATE,0,self.pid)};
+        if raw.is_null(){return Err("Нет доступа к серверу Desktop.".into());}
+        let handle=unsafe {OwnedHandle::from_raw_handle(raw)};
+        if !self.alive() || unsafe {TerminateProcess(handle.as_raw_handle(),1)}==0 {
+            return Err("Не удалось перезапустить сервер.".into());
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+#[test]
+fn live_filter(){
+    let cmd="codex.exe app-server --analytics-default-enabled";
+    assert!(live_command(cmd));
+    assert!(!live_command(&format!("{cmd} --listen unix://")));
+    assert!(!live_command("codex.exe exec-server --analytics-default-enabled"));
+    assert!(!live_command("codex.exe app-server"));
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an open Codex Desktop; read-only"]
+fn live_desktop_probe() {
+    let a=LiveServer::find().unwrap().expect("server");
+    let b=LiveServer::find().unwrap().expect("server");
+    assert!(a.alive() && a.desktop_alive());
+    assert_eq!((a.pid,a.root),(b.pid,b.root));
+    println!("Desktop {}, app-server {}",a.root,a.pid);
+}
+
+fn process_tree(names:&[&str])->std::io::Result<Vec<(String,u32,u32)>>{
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+
+    let mut entries = Vec::new();
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut found = unsafe { Process32FirstW(snapshot, &mut entry) } != 0;
+    while found {
+        let name = from_wide(&entry.szExeFile);
+        if names.iter().any(|wanted| name.eq_ignore_ascii_case(wanted)) {
+            entries.push((name, entry.th32ProcessID,entry.th32ParentProcessID));
+        }
+        found = unsafe { Process32NextW(snapshot, &mut entry) } != 0;
+    }
+    // Read right after the call that ended the walk: only the normal end of the
+    // list means every process was seen.
+    let end = std::io::Error::last_os_error();
+    unsafe { CloseHandle(snapshot) };
+    if end.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
+        return Err(end);
+    }
+
+    Ok(entries)
 }

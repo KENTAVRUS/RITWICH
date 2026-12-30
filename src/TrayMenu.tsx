@@ -1,3 +1,4 @@
+import { traySwitch } from "./lib/manualSwitch";
 import { Glyph } from "./components/Glyph";
 import { QuotaMeter, formatExactResetTime, formatResetTime, formatWindowDuration } from "./components/UsageBar";
 import { useAppearance } from "./hooks/useAppearance";
@@ -330,21 +331,21 @@ function TrayMenu() {
         setSwitchingId(account.id);
         setError(null);
         const { emit } = await import("@tauri-apps/api/event");
-          await invokeBackend("switch_account", { accountId: account.id });
-          await emit(ACCOUNTS_CHANGED_EVENT);
-        void invokeBackend("hide_tray_window");
+        await traySwitch(
+          async () => navigator.userAgent.includes("Windows") && await invokeBackend<boolean>("live_desktop_available"),
+          async () => {
+            await invokeBackend("switch_account", { accountId: account.id });
+            await emit(ACCOUNTS_CHANGED_EVENT);
+            await invokeBackend("hide_tray_window");
+          },
+          async () => {
+            await invokeBackend("open_main_window");
+            await emit(SWITCH_ACCOUNT_BLOCKED_EVENT, { accountId: account.id });
+          },
+          error => formatError(error).startsWith(RUNNING_GUARD_PREFIX),
+        );
       } catch (err) {
-        const message = formatError(err);
-        if (message.startsWith(RUNNING_GUARD_PREFIX)) {
-          const { emit } = await import("@tauri-apps/api/event");
-          await emit(SWITCH_ACCOUNT_BLOCKED_EVENT, {
-            accountId: account.id,
-            error: message,
-          });
-          void invokeBackend("open_main_window");
-          return;
-        }
-        setError(message);
+        setError(formatError(err));
       } finally {
         setSwitchingId(null);
       }

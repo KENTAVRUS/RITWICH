@@ -1103,3 +1103,121 @@ mod active_account_repair_tests {
         assert!(read_current_auth().unwrap().is_none());
     }
 }
+
+#[tauri::command]
+pub fn live_desktop_available() -> Result<bool, String> {
+    #[cfg(windows)]
+    { Ok(super::windows_native::LiveServer::find()?.is_some()) }
+    #[cfg(not(windows))]
+    { Ok(false) }
+}
+
+// Manual only. Native tray and unattended switches retain the original safeguards.
+#[tauri::command]
+pub async fn live_switch(account_id:String, expected_active_id:String) -> Result<bool,String> {
+    #[cfg(not(windows))]
+    { let _=(account_id,expected_active_id); Err("Live Switch доступен только на Windows.".into()) }
+    #[cfg(windows)]
+    {
+        let _guard=AUTH_OPERATION_LOCK.lock().await;
+        tokio::task::spawn_blocking(move || live_switch_windows(&account_id,&expected_active_id))
+            .await.map_err(|_|"Проверка Live Switch прервана.")?
+    }
+}
+
+#[cfg(windows)]
+fn live_switch_windows(id:&str, expected:&str)->Result<bool,String>{
+    use super::windows_native::LiveServer;
+    use std::{time::Duration,thread::sleep};
+    let Some(server)=LiveServer::find()? else {
+        return Err("Не найден совместимый сервер Desktop. Выбери классический режим.".into());
+    };
+    let path=crate::auth::get_accounts_file().map_err(|e|e.to_string())?;
+    if path.with_file_name("ritwich-trial-v1.json").exists(){
+        return Err("Сначала заверши возврат в отдельной тестовой утилите.".into());
+    }
+    let login=crate::auth::get_codex_auth_file().map_err(|e|e.to_string())?;
+    let old_db=fs::read(&path).map_err(|_|"Не удалось прочитать список профилей.")?;
+    let old_login=fs::read(&login).map_err(|_|"Не удалось прочитать текущий вход.")?;
+    let mut store:AccountsStore=serde_json::from_slice(&old_db).map_err(|_|"Неизвестный формат профилей.")?;
+    let active:AuthDotJson=serde_json::from_slice(&old_login).map_err(|_|"Неизвестный формат входа.")?;
+    let raw:serde_json::Value=serde_json::from_slice(&old_login).map_err(|_|"Ошибка чтения входа.")?;
+    if raw.as_object().is_none_or(|m|m.keys().any(|k|!matches!(k.as_str(),"tokens"|"last_refresh"|"auth_mode"|"OPENAI_API_KEY"))) ||
+       raw["auth_mode"].as_str().is_some_and(|s|s!="chatgpt") || active.tokens.is_none() ||
+       store.active_account_id.as_deref()!=Some(expected) || expected==id ||
+       !store.accounts.iter().any(|a|a.id==expected && live_auth_matches_account(a,&active)) {
+        return Err("Вход в Codex отличается от RITWICH. Обнови данные и проверь профиль.".into());
+    }
+    sync_active_account_tokens(&mut store,&active);
+    let next=store.accounts.iter_mut().find(|a|a.id==id).ok_or("Профиль удалён.")?;
+    if !matches!(&next.auth_data,AuthData::ChatGPT{account_id:Some(_),id_token,access_token,refresh_token}
+      if !id_token.is_empty()&&!access_token.is_empty()&&!refresh_token.is_empty()){
+        return Err("Нужен сохранённый профиль ChatGPT. Проверь вход.".into());
+    }
+    let new_auth=crate::auth::create_auth_json(next).map_err(|_|"Не удалось подготовить профиль.")?;
+    next.last_used_at=Some(chrono::Utc::now());
+    store.active_account_id=Some(id.to_owned());
+    let new_db=serde_json::to_vec_pretty(&store).map_err(|_|"Ошибка подготовки списка.")?;
+    let new_login=serde_json::to_vec_pretty(&new_auth).map_err(|_|"Ошибка подготовки входа.")?;
+    replace_live(&path,&old_db,&new_db)?;
+    if let Err(e)=replace_live(&login,&old_login,&new_login){
+        replace_live(&path,&new_db,&old_db)?;
+        return Err(e);
+    }
+    let rollback=||->Result<(),String>{
+        replace_live(&login,&new_login,&old_login)?;
+        replace_live(&path,&new_db,&old_db)
+    };
+    if let Err(e)=server.restart(){
+        rollback()?;
+        return Err(format!("{e} Восстановлен предыдущий вход."));
+    }
+    let mut candidate=None;
+    let mut stable=0;
+    for _ in 0..28 {
+        sleep(Duration::from_millis(450));
+        if !server.desktop_alive(){break;}
+        let current=LiveServer::find().ok().flatten().filter(|s|s.root==server.root && s.pid!=server.pid && s.alive()).map(|s|s.pid);
+        if current.is_some() && current==candidate {stable+=1;}else{stable=0;}
+        candidate=current;
+        if stable>=4{break;}
+    }
+    let after=read_current_auth().map_err(|_|"Проверь вход в Desktop.")?.ok_or("Вход отсутствует. Проверь Desktop.")?;
+    if !store.accounts.iter().any(|a| a.id==id && live_auth_matches_account(a,&after)){
+        if fs::read(&login).ok().as_deref()==Some(old_login.as_slice()){
+            replace_live(&path,&new_db,&old_db)?;
+        }
+        return Err("Desktop изменил вход. Проверь аккаунт перед отправкой сообщения.".into());
+    }
+    Ok(stable>=4)
+}
+
+#[cfg(windows)]
+fn replace_live(path:&std::path::Path,expected:&[u8],replacement:&[u8])->Result<(),String>{
+    let tmp=path.with_extension(format!("{}.tmp",uuid::Uuid::new_v4()));
+    let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&tmp).map_err(|_|"Нет доступа к папке профиля.")?;
+    let result=(||->Result<(),String>{
+        file.write_all(replacement).and_then(|_|file.sync_all()).map_err(|_|"Не удалось записать профиль.")?;
+        drop(file);
+        if fs::read(path).ok().as_deref()!=Some(expected){return Err("Профиль изменён извне. Проверь вход.".into());}
+        fs::rename(&tmp,path).map_err(|_|"Файл профиля занят. Повтори попытку.".into())
+    })();
+    if result.is_err(){let _=fs::remove_file(tmp);}
+    result
+}
+
+#[cfg(all(windows,test))]
+#[test]
+fn live_replace_guard(){
+    let dir=std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let p=dir.join("fake.json");
+    fs::write(&p,b"first").unwrap();
+    replace_live(&p,b"first",b"second").unwrap();
+    assert!(replace_live(&p,b"first",b"third").is_err());
+    assert_eq!(fs::read(&p).unwrap(),b"second");
+    replace_live(&p,b"second",b"first").unwrap();
+    assert_eq!(fs::read(&p).unwrap(),b"first");
+    fs::remove_file(&p).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

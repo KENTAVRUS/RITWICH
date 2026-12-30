@@ -1,3 +1,6 @@
+import { networkFailure } from "./lib/usageRecovery";
+import { TokenMap } from "./components/TokenMap";
+import { manualMode } from "./lib/manualSwitch";
 import { useAppearance } from "./hooks/useAppearance";
 import { Glyph } from "./components/Glyph";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -59,7 +62,6 @@ const ACCOUNT_SEARCH_THRESHOLD = 8;
 const SWITCH_ACCOUNT_BLOCKED_EVENT = "switch-account-blocked";
 const CLOSE_BEHAVIOR_REQUESTED_EVENT = "close-behavior-requested";
 interface SwitchAccountBlockedPayload {
-  /** Left out for Codex. */
   accountId?: string;
   error?: string;
 }
@@ -206,6 +208,15 @@ function App() {
   const [configPayload, setConfigPayload] = useState("");
   const [configModalError, setConfigModalError] = useState<string | null>(null);
   const [configCopied, setConfigCopied] = useState(false);
+  const [live, setLive] = useState(() => isTauriRuntime() && navigator.userAgent.includes("Windows") && localStorage.getItem("ritwich.switchMode") !== "classic");
+  const [livePrompt, setLivePrompt] = useState<{ from: string; to: string } | null>(null);
+  const [undo, setUndo] = useState<{ from: string; to: string; stable: boolean } | null>(null);
+  const [liveStatus, setLiveStatus] = useState("");
+  useEffect(() => {
+    if (!undo) return;
+    const timeout = window.setTimeout(() => setUndo(null), 30000);
+    return () => window.clearTimeout(timeout);
+  }, [undo]);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [processInfo, setProcessInfo] = useState<CodexProcessInfo | null>(null);
@@ -545,12 +556,47 @@ function App() {
     };
   }, []);
 
+  const executeLive = async (from: string, to: string) => {
+    if (forceCloseInFlightRef.current || autoSwitcher.switching.current) return;
+    forceCloseInFlightRef.current = true;
+    autoSwitcher.cancelCheck();
+    setLivePrompt(null);
+    setUndo(null);
+    setSwitchingId(to);
+    setLiveStatus("Переключение аккаунта…");
+    const stage = window.setTimeout(() => setLiveStatus("Ожидаем сервер Codex…"), 850);
+    try {
+      const stable = await invokeBackend<boolean>("live_switch", { accountId: to, expectedActiveId: from });
+      window.clearTimeout(stage);
+      await loadAccounts(true);
+      void import("@tauri-apps/api/event").then(({ emit }) => emit("accounts-changed")).catch(() => {});
+      setUndo({ from, to, stable });
+      setLiveStatus("");
+      void refreshSingleUsage(to, {refreshMetadata: true}).catch(err => { if (!networkFailure(err)) showWarmupToast("Обнови лимиты вручную.", true); });
+    } catch (e) {
+      window.clearTimeout(stage);
+      setLiveStatus("");
+      showWarmupToast(formatWarmupError(e), true);
+      await loadAccounts(true).catch(() => {});
+    } finally {
+      forceCloseInFlightRef.current = false;
+      setSwitchingId(null);
+      void checkProcesses();
+    }
+  };
+
   const handleSwitch = async (accountId: string) => {
     if (autoSwitcher.switching.current || forceCloseInFlightRef.current) return;
     autoSwitcher.cancelCheck();
     try {
       setSwitchingId(accountId);
       const latestProcessInfo = await checkProcesses();
+      const source = accounts.find(a => a.is_active);
+      const running = !latestProcessInfo?.can_switch || (live && await invokeBackend<boolean>("live_desktop_available"));
+      if (source && manualMode(live, source.id, accountId, running) === "live") {
+        setLivePrompt({from: source.id, to: accountId});
+        return;
+      }
       if (!latestProcessInfo) {
         showWarmupToast("Could not check running Codex processes. Try again.", true);
         return;
@@ -564,6 +610,10 @@ function App() {
       await switchAccount(accountId);
     } catch (err) {
       console.error("Failed to switch account:", err);
+      if (live) {
+        showWarmupToast(formatWarmupError(err), true);
+        return;
+      }
       const latestProcessInfo = await checkProcesses();
       if (latestProcessInfo && !latestProcessInfo.can_switch) {
         setPendingSwitchAccountId(accountId);
@@ -575,6 +625,17 @@ function App() {
       setSwitchingId(null);
     }
   };
+
+  // Tray listeners live longer than the current render. Always route through
+  // the latest card handler so mode, active profile and pending actions agree.
+  const traySwitchRef = useRef(handleSwitch);
+  useEffect(() => {
+    traySwitchRef.current = async (accountId: string) => {
+      if (switchingId || livePrompt || forceCloseConfirmOpen || forceCloseInFlightRef.current || autoSwitcher.switching.current) return;
+      setIsSettingsOpen(false);
+      await handleSwitch(accountId);
+    };
+  });
 
   const handleDelete = async (accountId: string) => {
     if (deleteConfirmId !== accountId) {
@@ -672,35 +733,11 @@ function App() {
       unlisten = await listen<SwitchAccountBlockedPayload>(
         SWITCH_ACCOUNT_BLOCKED_EVENT,
         async (event) => {
-          if (forceCloseInFlightRef.current || autoSwitcher.switching.current) {
-            showWarmupToast("An account switch is already in progress. Try again when it finishes.", true);
-            return;
-          }
-          autoSwitcher.cancelCheck();
-          const latestProcessInfo = await checkProcesses();
           const accountId = event.payload?.accountId;
-
-          if (accountId && latestProcessInfo && !latestProcessInfo.can_switch) {
-            setPendingSwitchAccountId(accountId);
-            setForceCloseConfirmOpen(true);
+          if (accountId) {
+            await traySwitchRef.current(accountId);
             return;
           }
-
-          if (accountId && latestProcessInfo?.can_switch) {
-            try {
-              setSwitchingId(accountId);
-              await switchAccount(accountId);
-              setPendingSwitchAccountId(null);
-              showWarmupToast("Switched account from tray.");
-            } catch (err) {
-              console.error("Failed to retry tray account switch:", err);
-              showWarmupToast(`Switch failed: ${formatWarmupError(err)}`, true);
-            } finally {
-              setSwitchingId(null);
-            }
-            return;
-          }
-
           showWarmupToast(
             event.payload?.error || "Account switch was blocked.",
             true
@@ -733,7 +770,7 @@ function App() {
       unlistenAutoWarmup?.();
       unlistenCloseBehavior?.();
     };
-  }, [checkProcesses, formatWarmupError, setForceCloseConfirmOpen, showWarmupToast, switchAccount]);
+  }, [showWarmupToast]);
 
   const handleCloseBehaviorChoice = useCallback(
     async (mode: DockDisplayMode) => {
@@ -851,7 +888,7 @@ function App() {
 
   const autoSwitcher = useQuotaAutoSwitch({
     enabled: autoSwitchEnabled,
-    blocked: () => forceCloseInFlightRef.current || switchingId !== null || forceCloseConfirmOpen || isSettingsOpen || isAddModalOpen || reloginAccount !== null || loading,
+    blocked: () => forceCloseInFlightRef.current || switchingId !== null || !!livePrompt || forceCloseConfirmOpen || isSettingsOpen || isAddModalOpen || reloginAccount !== null || loading,
     switchAccount: async (target, sourceId, reopen) => {
       if (reopen) {
         if (forceCloseInFlightRef.current) throw new Error("Another close or switch is in progress");
@@ -1440,7 +1477,7 @@ function App() {
           )}
         </div>
 
-        <div className="rw-top max-w-5xl mx-auto px-6">
+        <div className="rw-top max-w-[1440px] mx-auto px-6">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="min-w-0">
@@ -1622,7 +1659,7 @@ function App() {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-5xl mx-auto px-6 pt-4 pb-8">
+      <main className="max-w-[1440px] mx-auto px-6 pt-4 pb-8">
         {autoSwitchEnabled && (
           <section aria-label="Automatic account switching" className="mb-4 rounded-xl border border-gray-200 bg-white p-4 text-sm dark:border-gray-700 dark:bg-gray-900">
             <div className="flex justify-between gap-4">
@@ -1636,6 +1673,7 @@ function App() {
           <SessionRecoveryPanel state={recoveryState} onDismiss={() => setRecoveryState(null)} />
         )}
         <AccountList
+          activity={<TokenMap accounts={accounts} masked={maskedAccounts} />}
           accounts={accounts}
           activeAccount={accounts.find((account) => account.is_active)}
           loading={loading}
@@ -1655,7 +1693,7 @@ function App() {
               onRename={(newName) => renameAccount(account.id, newName)}
               switching={switchingId === account.id}
               switchDisabled={switchingId !== null || isForceClosingCodex || autoSwitcher.busy}
-              appRunning={hasRunningProcesses ?? false}
+              appRunning={!live && (hasRunningProcesses ?? false)}
               warmingUp={
                 isWarmingAll ||
                 warmingUpId === account.id ||
@@ -1683,6 +1721,21 @@ function App() {
         </div>
       )}
 
+      {livePrompt && <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onKeyDown={e => { if (e.key === "Escape") setLivePrompt(null); }}>
+        <div className="rw-live-dialog" role="dialog" aria-modal="true" aria-labelledby="live-title">
+          <h2 id="live-title">Live Switch</h2>
+          <p>Переключиться на <strong>{maskedAccounts.has(livePrompt.to) ? "скрытый аккаунт" : accounts.find(a => a.id === livePrompt.to)?.name}</strong>?</p>
+          <p className="rw-meta">Окно останется открытым. Сервер Codex перезапустится и прервёт незавершённые задачи. Некоторые чаты могут быть недоступны на другом аккаунте.</p>
+          <div className="flex justify-end gap-2">
+            <button autoFocus onClick={() => setLivePrompt(null)}>Отмена</button>
+            <button onClick={() => void executeLive(livePrompt.from, livePrompt.to)}>Переключить</button>
+          </div>
+        </div>
+      </div>}
+      {(liveStatus || (undo && accounts.some(a => a.id === undo.to && a.is_active))) && <div className="rw-live-toast" role="status">
+        <span>{liveStatus || (undo?.stable ? "Аккаунт переключён" : "Вход изменён. Проверь связь с Codex.")}</span>
+        {undo && <button onClick={() => setLivePrompt({from: undo.to, to: undo.from})}>↶ Вернуть</button>}
+      </div>}
       {/* Warm-up Toast */}
       {warmupToast && (
         <div
@@ -1709,6 +1762,12 @@ function App() {
           onOutlineChange={setOutline}
           meterStyle={meterStyle}
           onMeterChange={setMeterStyle}
+          live={live}
+          onLiveChange={value => savePreference(() => {
+            localStorage.setItem("ritwich.switchMode", value ? "live" : "classic");
+            setLive(value);
+            setUndo(null);
+          })}
           codex={{ close: codexClose, reopen: desktopReopen }}
           savePreference={savePreference}
           autoResumeSessions={autoResumeSessions}
@@ -1909,6 +1968,7 @@ function App() {
           </div>
         </div>
       )}
+
 
       <UpdateChecker />
     </div>

@@ -112,6 +112,7 @@ export interface OAuthLoginInfo {
 export interface AccountWithUsage extends AccountInfo {
   usage?: UsageInfo;
   usageLoading?: boolean;
+  savedQuota?: { at: number; usage: UsageInfo };
 }
 
 export interface CodexProcessInfo {

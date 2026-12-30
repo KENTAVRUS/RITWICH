@@ -76,8 +76,8 @@ button svg {flex-shrink:0}
 .rw-app[data-outline=sections] .rw-account {padding:14px 0 2px; border:0; border-radius:0}
 .rw-app[data-outline=sections] .rw-grid {gap:0}
 .rw-app[data-outline=sections] .rw-grid .rw-account {padding-bottom:10px}
-.rw-app[data-outline=sections] .rw-account:nth-child(n+3) {border-top:1px solid var(--line)}
-@media (min-width:741px) {
+@media(max-width:1099px){.rw-app[data-outline=sections] .rw-account:nth-child(n+3) {border-top:1px solid var(--line)}}
+@media (min-width:741px) and (max-width:1099px) {
   .rw-app[data-outline=sections] .rw-grid > :nth-child(odd) {border-right:1px solid var(--line); padding-right:16px}
   .rw-app[data-outline=sections] .rw-grid > :nth-child(even) {padding-left:16px}
 }
@@ -114,6 +114,7 @@ button svg {flex-shrink:0}
 }
 .rw-actions {display:flex; align-items:center; gap:4px; margin-top:10px}
 .rw-account .rw-actions > button:first-child {justify-content:flex-start; color:var(--ink); padding:6px 9px; flex:1; min-width:0}
+.rw-account .rw-actions > button.rw-current-account:first-child {justify-content:center}
 .rw-account .rw-actions > button:first-child:disabled {background:var(--hover); border-color:var(--line)}
 .rw-actions > button:last-child:hover:enabled {color:#dc5252}
 .rw-stats {margin-top:12px; padding-top:6px}
@@ -151,7 +152,7 @@ button svg {flex-shrink:0}
   .rw-app * {transition:none!important}
 }
 
-.rw-tools button.h-9[aria-pressed=true] {color:var(--ink)}
+.rw-tools button.h-9[aria-pressed=true], .rw-tools button.h-9[data-scheduled=true] {color:var(--ink);background:var(--hover)}
 .rw-top button:has(> .animate-spin) {color:var(--ink)}
 .rw-account .rw-actions > button:first-child {white-space:normal; overflow-wrap:anywhere}
 .rw-account .rw-actions > button:first-child:enabled:hover {background:var(--hover)}
@@ -191,6 +192,53 @@ button svg {flex-shrink:0}
 .rt-shell[data-outline=sections] .rt-row + .rt-row {border-top:1px solid var(--line)}
 .rt-shell button:enabled:hover,.rt-shell .rt-head button[aria-pressed=true],
 .rt-shell[data-outline=inset] .rt-row:enabled:hover {background:var(--hover); color:var(--ink)}
+.rw-method,.rw-live-dialog,.rw-live-toast {background:var(--canvas);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px}
+.rw-method p {font-size:12px;line-height:1.5;margin-top:8px}
+.rw-live-dialog {width:min(410px,94vw);padding:22px;font-size:13px;overflow-wrap:anywhere}
+.rw-live-dialog h2 {font-size:16px;font-weight:600}
+.rw-live-dialog p {margin:14px 0;line-height:1.55}
+.rw-live-dialog button,.rw-live-toast button {padding:7px 12px;border:1px solid var(--line);border-radius:9px;cursor:pointer;font-size:13px}
+.rw-live-dialog button:last-child {color:var(--canvas);background:var(--ink)}
+.rw-live-toast {position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:42;font-size:13px;display:flex;align-items:center;gap:14px;box-shadow:0 6px 26px #0002;padding:10px 14px;max-width:95vw;width:max-content}
+.rw-live-toast button:hover,.rw-live-dialog button:first-child:hover {background:var(--hover)}
+
+.rw-overview {display:grid; gap:16px; grid-template-columns:minmax(0,1fr)}
+.rw-overview > section {min-width:0}
+@media(min-width:1100px) {
+  .rw-overview:has(> section + section) {grid-template-columns:minmax(0,1fr) minmax(0,1.08fr)}
+  .rw-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .rw-app[data-outline=sections] .rw-grid > :not(:nth-child(3n)) {border-right:1px solid var(--line); padding-right:14px}
+  .rw-app[data-outline=sections] .rw-grid > :not(:nth-child(3n+1)) {padding-left:14px}
+  .rw-app[data-outline=sections] .rw-grid > :nth-child(n+4) {border-top:1px solid var(--line)}
+}
+.rw-map-body {padding:12px 16px; border:1px solid var(--line); border-radius:12px; font-size:12px; color:var(--ink)}
+.rw-app[data-outline=sections] .rw-map-body {padding-inline:0; border:0}
+.rw-map-row {display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap}
+.rw-map-row strong {font-weight:600; font-size:13px}
+.rw-map select {padding-inline:6px}
+.rw-map button:not([data-level]) {color:var(--muted); padding:4px; border-radius:6px}
+.rw-map button:not([data-level]):hover {color:var(--ink); background:var(--hover)}
+.rw-days {display:grid; gap:3px; margin-block:6px}
+.rw-map [data-level] {aspect-ratio:1; min-width:0; padding:0; border-radius:2px; background:var(--track)}
+.rw-map [data-level="-1"] {background:var(--hover); box-shadow:inset 0 0 0 1px var(--line)}
+.rw-map [data-level]:disabled {opacity:.28}
+.rw-map [data-level="1"] {background:color-mix(in srgb,var(--ink) 18%,var(--track))}
+.rw-map [data-level="2"] {background:color-mix(in srgb,var(--ink) 38%,var(--track))}
+.rw-map [data-level="3"] {background:color-mix(in srgb,var(--ink) 58%,var(--track))}
+.rw-map [data-level="4"] {background:color-mix(in srgb,var(--ink) 78%,var(--track))}
+.rw-map [data-level="5"] {background:var(--ink)}
+.rw-days button:is(:hover:enabled,:focus-visible,[aria-pressed=true]) {outline:1px solid var(--ink); outline-offset:1px}
+.rw-months {position:relative; margin-top:14px; height:16px}
+.rw-months span {position:absolute}
+.rw-months,.rw-legend {font-size:11px; color:var(--muted)}
+.rw-legend {margin-block:10px}
+.rw-legend i {width:9px}
+.rw-breakdown {border-top:1px solid var(--line); padding-top:10px}
+.rw-splits {max-height:144px; overflow:auto; margin-top:5px}
+.rw-splits > div {display:grid; grid-template-columns:minmax(0,1.5fr) 1fr 76px; gap:12px; align-items:center; min-height:24px}
+.rw-splits > div > :last-child {text-align:right; font-variant-numeric:tabular-nums}
+.rw-share,.rw-share i {display:block; background:var(--track); height:4px; border-radius:3px}
+.rw-share i {background:var(--meter)}
 
 .rw-update {position:fixed; z-index:40; bottom:18px; left:50%; transform:translateX(-50%); width:min(550px,calc(100% - 32px)); display:flex; gap:9px; align-items:center; flex-wrap:wrap; padding:13px 15px; border-radius:14px; background:var(--canvas); border:1px solid var(--track); color:var(--ink); box-shadow:0 6px 26px #0002}
 .rw-update strong {font-weight:600; font-size:14px}

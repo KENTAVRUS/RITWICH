@@ -1,10 +1,10 @@
-import { CHECK_FOR_UPDATES_EVENT } from "./UpdateChecker";
 import { QuotaMeter } from "./UsageBar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KEEP_MINIMIZED_STORAGE_KEY, readKeepMinimized, type DesktopReopenPreference } from "../lib/desktopReopen";
 import type { CodexClosePreference } from "../lib/codexClosePreference";
 import type { useCodexClosePreference } from "../hooks/useCodexClosePreference";
 import type { useDesktopReopen } from "../hooks/useDesktopReopen";
+import { CHECK_FOR_UPDATES_EVENT } from "./UpdateChecker";
 import { invokeBackend, isTauriRuntime } from "../lib/platform";
 type TrayTitle = { limits: "auto" | "session" | "week" | "both" };
 import type { DockDisplayMode } from "../types";
@@ -73,6 +73,8 @@ interface SettingsModalProps {
   outline: string;
   onOutlineChange: (value: string) => void;
   meterStyle: string;
+  live: boolean;
+  onLiveChange: (value: boolean) => void;
   onMeterChange: (value: string) => void;
   /** Its settings are shown below the general ones. */
   codex: CloseChoices;
@@ -85,7 +87,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
-  outline, onOutlineChange, meterStyle, onMeterChange,
+  outline, onOutlineChange, meterStyle, onMeterChange, live, onLiveChange,
   codex,
   savePreference,
   autoResumeSessions,
@@ -123,6 +125,10 @@ export function SettingsModal({
     }
   };
 
+  const handleCheckForUpdates = () => {
+    window.dispatchEvent(new Event(CHECK_FOR_UPDATES_EVENT));
+    onClose();
+  };
 
   const loadDisplaySettings = useCallback(async () => {
     const currentRequest = ++requestId.current;
@@ -186,6 +192,21 @@ export function SettingsModal({
           <h2 id="settings-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Настройки</h2>
         </div>
         <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
+          {desktop && navigator.userAgent.includes("Windows") && <>
+            <StartupSettings />
+            <SectionHeading>Переключение аккаунтов</SectionHeading>
+            <div className="rw-method">
+              <label className="rw-appearance">
+                Способ переключения
+                <select value={live ? "live" : "classic"} onChange={event => onLiveChange(event.target.value === "live")}>
+                  <option value="live">Live Switch</option>
+                  <option value="classic">Классический</option>
+                </select>
+              </label>
+              <p className="rw-meta">{live ? "Окно Codex остаётся открытым. Перезапускается только сервер. Перед сменой заверши задачи." : "Перед сменой RITWICH предложит закрыть Codex. Повторный запуск зависит от настроек ниже."}</p>
+              <p className="rw-meta">Для ручной смены в главном окне и в трее. Доступ к чатам зависит от аккаунта.</p>
+            </div>
+          </>}
           <SectionHeading>Оформление</SectionHeading>
           <label className="rw-appearance">
             Рамки
@@ -268,10 +289,10 @@ export function SettingsModal({
                     {appVersion ? `Версия v${appVersion}. ` : ""}Проверка при запуске и каждые 6 часов.
                   </p>
                 </div>
-                <button className="rw-check" type="button" onClick={() => {
-                  onClose();
-                  window.dispatchEvent(new Event(CHECK_FOR_UPDATES_EVENT));
-                }}>Проверить обновления</button>
+                <button type="button" onClick={handleCheckForUpdates}
+                  className="shrink-0 rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-2 text-xs font-medium text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800">
+                  Проверить обновления
+                </button>
               </div>
             </>
           )}
@@ -320,4 +341,43 @@ export function SettingsModal({
       </div>
     </div>
   );
+}
+
+type StartupMode = "off" | "window" | "tray" | "other";
+function StartupSettings() {
+  const [mode, setMode] = useState<StartupMode>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    invokeBackend<StartupMode>("windows_startup", {mode: null})
+      .then(value => { if (alive) setMode(value); })
+      .catch(() => { if (alive) setError("Не удалось прочитать настройки автозапуска."); });
+    return () => { alive = false; };
+  }, []);
+  async function save(next: StartupMode) {
+    setSaving(true);
+    setError("");
+    try {
+      setMode(await invokeBackend<StartupMode>("windows_startup", { mode: next }));
+    } catch {
+      setError("Не удалось сохранить автозапуск. Проверьте путь к программе и права доступа.");
+    } finally { setSaving(false); }
+  }
+  const enabled = mode === "window" || mode === "tray";
+  return <div className="rw-method">
+    <label className="rw-appearance font-medium">
+      Автозапуск с Windows
+      <input type="checkbox" className="h-4 w-4 accent-current" disabled={!mode || saving}
+        checked={enabled} onChange={e => save(e.target.checked ? "window" : "off")} />
+    </label>
+    {mode === "other" && <p className="rw-meta">Автозапуск настроен для другой копии RITWICH. Включи его здесь, чтобы заменить путь. <button className="underline" disabled={saving} onClick={() => save("off")}>Отключить старый</button></p>}
+    {enabled && <select className="mt-3 w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 p-2 text-sm"
+      aria-label="Режим автозапуска" value={mode} disabled={saving}
+      onChange={e => save(e.target.value as StartupMode)}>
+      <option value="window">Открывать окно при входе в Windows</option>
+      <option value="tray">Запускать свёрнутым в трей</option>
+    </select>}
+    {error && <p role="alert" className="rw-meta">{error}</p>}
+  </div>;
 }

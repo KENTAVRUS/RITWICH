@@ -9,7 +9,7 @@
 
 <g mask="url(#screen)"><path fill="url(#fade)" fill-rule="evenodd" transform="translate(596 -61) scale(8.3)" d="M18 14H36C54 14 55 38 38 40L51 50H40L29 40H26V50H16V54L7 46L16 38V42H18ZM25 24V30H36V34L44 27L36 20V24Z"/></g>
 <g font-family="Segoe UI,Arial,sans-serif" fill="#fafafa">
-<text x="64" y="82" font-family="monospace" font-size="17" letter-spacing="3" fill="#aaa">V0.1.0  /  WINDOWS x64</text>
+<text x="64" y="82" font-family="monospace" font-size="17" letter-spacing="3" fill="#aaa">V0.2.0  /  WINDOWS x64</text>
 <text x="57" y="214" font-size="112" font-weight="750" letter-spacing="-5">RITWICH</text>
 <text x="64" y="269" font-size="29" fill="#d2d2d4">Аккаунты и лимиты Codex</text>
 <path d="M64 332H510" stroke="#363636"/>

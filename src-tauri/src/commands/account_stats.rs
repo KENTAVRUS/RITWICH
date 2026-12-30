@@ -223,6 +223,7 @@ async fn send_profile_usage_request(account: &StoredAccount) -> anyhow::Result<r
 
     Ok(client
         .get(CHATGPT_PROFILE_USAGE_URL)
+        .timeout(std::time::Duration::from_secs(15))
         .headers(build_chatgpt_headers(access_token, chatgpt_account_id)?)
         .send()
         .await?)

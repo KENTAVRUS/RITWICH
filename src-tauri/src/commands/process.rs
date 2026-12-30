@@ -1000,7 +1000,7 @@ fn is_windows_codex_package_chatgpt_process(process: &WindowsCodexProcess) -> bo
 }
 
 #[cfg(any(windows, test))]
-fn is_windows_codex_package_chatgpt_path(path: &str) -> bool {
+pub(super) fn is_windows_codex_package_chatgpt_path(path: &str) -> bool {
     let normalized = normalize_windows_path(path.trim().trim_matches('"'));
     let Some(package_path) = normalized.strip_suffix("\\app\\chatgpt.exe") else {
         return false;

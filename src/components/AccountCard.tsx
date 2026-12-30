@@ -1,3 +1,4 @@
+import { networkFailure, retryMs } from "../lib/usageRecovery";
 import { Glyph } from "./Glyph";
 import { useCallback, useState, useRef, useEffect } from "react";
 import type { AccountResetCredits, AccountWithUsage } from "../types";
@@ -127,6 +128,9 @@ export function AccountCard({
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(account.name);
   const [codexResetCredits, setResetCredits] = useState<AccountResetCredits | null>(null);
+  const [resetOffline, setResetOffline] = useState(false);
+  const offline = networkFailure(account.usage?.error);
+  const saved = offline || !account.usage ? account.savedQuota : undefined;
   const [resetCreditsError, setResetCreditsError] = useState(false);
   const [resetCreditsFailures, setResetCreditsFailures] = useState(0);
   const [resetCreditsLoading, setResetCreditsLoading] = useState(false);
@@ -169,15 +173,18 @@ export function AccountCard({
 
   useEffect(() => {
     if (account.usage && !account.usage.error) {
-      setLastRefresh(new Date());
-    }
-  }, [account.usage]);
+      setLastRefresh(new Date(account.savedQuota?.at ?? Date.now()));
+    } else { setLastRefresh(null); }
+  }, [account.usage, account.savedQuota]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
       await onRefresh();
       void loadResetCredits();
+    } catch (error) {
+      // The quota error and its retry state are rendered on this card.
+      if (!networkFailure(error)) console.warn("Quota refresh failed", error);
     } finally {
       setIsRefreshing(false);
     }
@@ -243,6 +250,7 @@ export function AccountCard({
       if (requestId !== resetRequestSeq.current) return;
       console.warn("Could not check reset credits:", error);
       // Preserve the last confirmed count rather than implying zero resets.
+      setResetOffline(networkFailure(error));
       setResetCreditsError(true);
       setResetCreditsFailures((failures) => Math.min(failures + 1, 4));
     } finally {
@@ -267,15 +275,16 @@ export function AccountCard({
   }, [loadResetCredits]);
 
   useEffect(() => {
-    if (!resetCreditsError || resetCreditsFailures < 1 || resetCreditsFailures > 3) return;
-    // Bound transient retries (5m, 15m, 30m); the ordinary 6h poll still runs.
-    const delays = [5, 15, 30] as const;
-    const timer = window.setTimeout(
-      () => void loadResetCredits(),
-      (delays[resetCreditsFailures - 1] ?? 30) * 60 * 1000,
-    );
-    return () => window.clearTimeout(timer);
-  }, [loadResetCredits, resetCreditsError, resetCreditsFailures]);
+    if (!resetCreditsError || resetCreditsLoading) return;
+    const retry = () => void loadResetCredits();
+    if (resetOffline) window.addEventListener("online", retry);
+    const delay = retryMs[resetCreditsFailures-1];
+    const timer = delay ? window.setTimeout(retry, resetOffline ? delay : delay * 60) : undefined;
+    return () => {
+      window.removeEventListener("online", retry);
+      window.clearTimeout(timer);
+    };
+  }, [loadResetCredits, resetCreditsError, resetCreditsFailures, resetOffline, resetCreditsLoading]);
 
   return (
     <div
@@ -365,7 +374,7 @@ export function AccountCard({
             />
           </div>
         )}
-        {resetCreditsError && (
+        {resetCreditsError && !(resetOffline && offline) && (
           <button
             type="button"
             onClick={() => void loadResetCredits()}
@@ -373,17 +382,18 @@ export function AccountCard({
             title="Reset credits could not be checked. Your reset count may be out of date."
             className="mt-1 text-[11px] text-amber-700 underline decoration-dotted disabled:opacity-50 dark:text-amber-300"
           >
-            {resetCreditsLoading ? "Проверка…" : "Сбросы не проверены · Повторить"}
+            {resetCreditsLoading ? "Проверка…" : resetOffline ? "Сбросы · ожидание подключения…" : "Сбросы не проверены · Повторить"}
           </button>
         )}
       </div>
 
       {/* Usage */}
       <div className="mb-3">
-        <UsageBar
-          usage={account.usage}
+        {offline && <div role="status" className="text-xs rw-meta py-1">Ожидание подключения…</div>}
+        {(!offline || saved) && <UsageBar
+          usage={saved?.usage ?? account.usage}
           loading={isRefreshing || account.usageLoading}
-        />
+        />}
       </div>
 
       {account.auth_mode === "chat_g_p_t" && needsRelogin(account.usage?.error) && (
@@ -402,7 +412,7 @@ export function AccountCard({
       {/* Last refresh time */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-3">
         <div className="text-gray-400 dark:text-gray-500">
-          Обновлено {formatLastRefresh(lastRefresh)}
+          {saved ? "Сохранённые лимиты · " + formatLastRefresh(new Date(saved.at)) : lastRefresh ? "Обновлено " + formatLastRefresh(lastRefresh) : "Ещё не обновлялось"}
         </div>
         {showSubscriptionStatus && (
           <div className={`text-right ${subscriptionStatus.className}`}>
@@ -416,7 +426,7 @@ export function AccountCard({
         {account.is_active ? (
           <button
             disabled
-            className="flex-1 px-4 py-2 text-sm font-medium rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 cursor-default"
+            className="rw-current-account flex-1 px-4 py-2 text-sm font-medium rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border border-gray-200 dark:border-gray-700 cursor-default"
           >
             <Glyph name="check" /> Активен
           </button>
