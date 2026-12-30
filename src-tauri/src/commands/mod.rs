@@ -21,3 +21,19 @@ pub use oauth::*;
 pub use session_recovery::*;
 pub use usage::*;
 pub use window::*;
+#[cfg(windows)]
+mod chat_capture;
+
+#[tauri::command]
+pub async fn capture_current_chat() -> Result<String, &'static str> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            let server = windows_native::LiveServer::find().map_err(|_| "server")?.ok_or("server")?;
+            if !server.desktop_alive() { return Err("server"); }
+            unsafe { chat_capture::capture(server.root) }
+        }).await.map_err(|_| "worker")?
+    }
+    #[cfg(not(windows))]
+    { Err("platform") }
+}

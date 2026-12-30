@@ -1,6 +1,8 @@
 import { networkFailure } from "./lib/usageRecovery";
 import { TokenMap } from "./components/TokenMap";
+import { livePlan, readLiveWarning, warningKey } from "./lib/liveWarning";
 import { manualMode } from "./lib/manualSwitch";
+import { detectThread, localThreadId, restoreThread } from "./lib/threadReturn";
 import { useAppearance } from "./hooks/useAppearance";
 import { Glyph } from "./components/Glyph";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -209,8 +211,14 @@ function App() {
   const [configModalError, setConfigModalError] = useState<string | null>(null);
   const [configCopied, setConfigCopied] = useState(false);
   const [live, setLive] = useState(() => isTauriRuntime() && navigator.userAgent.includes("Windows") && localStorage.getItem("ritwich.switchMode") !== "classic");
-  const [livePrompt, setLivePrompt] = useState<{ from: string; to: string } | null>(null);
-  const [undo, setUndo] = useState<{ from: string; to: string; stable: boolean } | null>(null);
+  const [restoreChat, setRestoreChat] = useState(() => localStorage.getItem("ritwich.restoreChat") !== "false");
+  const [warnLive, setWarnLive] = useState(() => readLiveWarning(key => localStorage.getItem(key)));
+  const saveLiveWarning = (enabled: boolean) => savePreference(() => {
+    localStorage.setItem(warningKey, String(enabled));
+    setWarnLive(enabled);
+  });
+  const [livePrompt, setLivePrompt] = useState<{ from: string; to: string; thread?: string; invalid?: boolean; detected?: boolean; pending?: boolean; missed?: string; skip?: boolean } | null>(null);
+  const [undo, setUndo] = useState<{ from: string; to: string; stable: boolean; thread?: string; result: Awaited<ReturnType<typeof restoreThread>> } | null>(null);
   const [liveStatus, setLiveStatus] = useState("");
   useEffect(() => {
     if (!undo) return;
@@ -556,13 +564,32 @@ function App() {
     };
   }, []);
 
-  const executeLive = async (from: string, to: string) => {
+  const openChat = (sessionId: string) =>
+    invokeBackend<void>("open_codex_recovery_conversation", { sessionId });
+
+  const retryChat = (id: string) => {
+    void openChat(id).catch(() => showWarmupToast("Не удалось открыть ссылку в Codex.", true));
+  };
+
+  const executeLive = async (from: string, to: string, thread?: string, capture = false) => {
     if (forceCloseInFlightRef.current || autoSwitcher.switching.current) return;
     forceCloseInFlightRef.current = true;
     autoSwitcher.cancelCheck();
     setLivePrompt(null);
     setUndo(null);
     setSwitchingId(to);
+    if (capture) {
+      setLiveStatus("Определяем текущий чат…");
+      let missed: string | undefined;
+      thread = await captureChat(message => { missed = message; });
+      if (!thread) {
+        setLiveStatus("");
+        setSwitchingId(null);
+        forceCloseInFlightRef.current = false;
+        setLivePrompt({ from, to, missed });
+        return;
+      }
+    }
     setLiveStatus("Переключение аккаунта…");
     const stage = window.setTimeout(() => setLiveStatus("Ожидаем сервер Codex…"), 850);
     try {
@@ -570,7 +597,9 @@ function App() {
       window.clearTimeout(stage);
       await loadAccounts(true);
       void import("@tauri-apps/api/event").then(({ emit }) => emit("accounts-changed")).catch(() => {});
-      setUndo({ from, to, stable });
+      if (stable && thread) setLiveStatus("Открываем чат в Codex…");
+      const result = await restoreThread(stable, thread, openChat);
+      setUndo({ from, to, stable, thread, result });
       setLiveStatus("");
       void refreshSingleUsage(to, {refreshMetadata: true}).catch(err => { if (!networkFailure(err)) showWarmupToast("Обнови лимиты вручную.", true); });
     } catch (e) {
@@ -585,6 +614,28 @@ function App() {
     }
   };
 
+  const captureChat = (report: (message: string) => void) =>
+    detectThread(() => invokeBackend<string>("capture_current_chat"), report);
+
+  const requestLive = async (from: string, to: string, previousThread?: string) => {
+    const plan = livePlan(warnLive, restoreChat, previousThread);
+    if (!plan.confirm) return executeLive(from, to, previousThread, plan.capture);
+    await showLivePrompt(from, to, plan.capture, previousThread);
+  };
+
+  const showLivePrompt = async (from: string, to: string, capture: boolean, previousThread?: string, skip = false) => {
+    const prompt = { from, to, thread: previousThread, pending: capture, skip };
+    setLivePrompt(prompt);
+    if (capture) {
+      let missed: string | undefined;
+      const thread = await captureChat(message => { missed = message; });
+      // Ignore late results after cancellation or manual selection.
+      setLivePrompt(current => current === prompt
+        ? { ...prompt, pending: false, thread, detected: !!thread, missed }
+        : current);
+    }
+  };
+
   const handleSwitch = async (accountId: string) => {
     if (autoSwitcher.switching.current || forceCloseInFlightRef.current) return;
     autoSwitcher.cancelCheck();
@@ -594,7 +645,7 @@ function App() {
       const source = accounts.find(a => a.is_active);
       const running = !latestProcessInfo?.can_switch || (live && await invokeBackend<boolean>("live_desktop_available"));
       if (source && manualMode(live, source.id, accountId, running) === "live") {
-        setLivePrompt({from: source.id, to: accountId});
+        await requestLive(source.id, accountId);
         return;
       }
       if (!latestProcessInfo) {
@@ -1722,19 +1773,48 @@ function App() {
       )}
 
       {livePrompt && <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onKeyDown={e => { if (e.key === "Escape") setLivePrompt(null); }}>
-        <div className="rw-live-dialog" role="dialog" aria-modal="true" aria-labelledby="live-title">
+        <div className="rw-live-dialog" role="dialog" aria-modal="true" aria-labelledby="live-title"
+          onPaste={event => {
+            event.preventDefault();
+            const thread = localThreadId(event.clipboardData.getData("text/plain"));
+            setLivePrompt({ from: livePrompt.from, to: livePrompt.to, skip: livePrompt.skip, thread, invalid: !thread });
+          }}>
           <h2 id="live-title">Live Switch</h2>
           <p>Переключиться на <strong>{maskedAccounts.has(livePrompt.to) ? "скрытый аккаунт" : accounts.find(a => a.id === livePrompt.to)?.name}</strong>?</p>
           <p className="rw-meta">Окно останется открытым. Сервер Codex перезапустится и прервёт незавершённые задачи. Некоторые чаты могут быть недоступны на другом аккаунте.</p>
+          <div className="rw-thread-return" role="status">
+            {livePrompt.pending ? <span>Определяем текущий чат…</span> : livePrompt.thread ? <>
+              <span>{livePrompt.detected ? "Чат найден" : "Чат выбран"} · …{livePrompt.thread.slice(-6)}</span>
+              <button onClick={() => retryChat(livePrompt.thread!)}>Проверить</button>
+              <button onClick={() => setLivePrompt({ ...livePrompt, thread: undefined })}>Убрать</button>
+            </> : <>
+              <span>{livePrompt.invalid ? "Нужна ссылка на локальный чат Codex." : livePrompt.missed || "Вернуться в этот чат после переключения?"}</span>
+              {livePrompt.missed && <button onClick={() => void showLivePrompt(livePrompt.from, livePrompt.to, true, undefined, livePrompt.skip)}>Повторить поиск</button>}
+              <input aria-label="Ссылка на чат Codex" placeholder="Вставь ссылку сюда (Ctrl+V)" value="" onChange={() => {}} />
+              <span className="rw-meta">В нужном чате нажми Ctrl+Alt+L, затем здесь Ctrl+V. Можно пропустить.</span>
+            </>}
+          </div>
+          <label className="rw-skip-warning">
+            <input type="checkbox" checked={!!livePrompt.skip} disabled={livePrompt.pending}
+              onChange={e => setLivePrompt({ ...livePrompt, skip: e.target.checked })} />
+            Больше не показывать
+          </label>
           <div className="flex justify-end gap-2">
             <button autoFocus onClick={() => setLivePrompt(null)}>Отмена</button>
-            <button onClick={() => void executeLive(livePrompt.from, livePrompt.to)}>Переключить</button>
+            <button disabled={livePrompt.pending} onClick={() => {
+              if (livePrompt.skip) saveLiveWarning(false);
+              void executeLive(livePrompt.from, livePrompt.to, livePrompt.thread);
+            }}>Переключить</button>
           </div>
         </div>
       </div>}
       {(liveStatus || (undo && accounts.some(a => a.id === undo.to && a.is_active))) && <div className="rw-live-toast" role="status">
-        <span>{liveStatus || (undo?.stable ? "Аккаунт переключён" : "Вход изменён. Проверь связь с Codex.")}</span>
-        {undo && <button onClick={() => setLivePrompt({from: undo.to, to: undo.from})}>↶ Вернуть</button>}
+        <span>{liveStatus || (!undo?.stable ? "Вход изменён. Проверь связь с Codex."
+          : undo.result === "failed" ? "Аккаунт переключён. Ссылка не открылась."
+          : undo.result === "requested" ? "Ссылка на чат передана в Codex"
+          : "Аккаунт переключён")}</span>
+        {undo?.stable && undo.thread && <button onClick={() => retryChat(undo.thread!)}>Открыть ещё раз</button>}
+        {undo && <button onClick={() => void requestLive(undo.to, undo.from, undo.thread)}>↶ Вернуть</button>}
       </div>}
       {/* Warm-up Toast */}
       {warmupToast && (
@@ -1763,6 +1843,13 @@ function App() {
           meterStyle={meterStyle}
           onMeterChange={setMeterStyle}
           live={live}
+          warnLive={warnLive}
+          onWarnLiveChange={saveLiveWarning}
+          restoreChat={restoreChat}
+          onRestoreChatChange={value => savePreference(() => {
+            localStorage.setItem("ritwich.restoreChat", String(value));
+            setRestoreChat(value);
+          })}
           onLiveChange={value => savePreference(() => {
             localStorage.setItem("ritwich.switchMode", value ? "live" : "classic");
             setLive(value);

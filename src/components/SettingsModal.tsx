@@ -74,6 +74,10 @@ interface SettingsModalProps {
   onOutlineChange: (value: string) => void;
   meterStyle: string;
   live: boolean;
+  warnLive: boolean;
+  onWarnLiveChange: (value: boolean) => void;
+  restoreChat: boolean;
+  onRestoreChatChange: (value: boolean) => void;
   onLiveChange: (value: boolean) => void;
   onMeterChange: (value: string) => void;
   /** Its settings are shown below the general ones. */
@@ -87,7 +91,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
-  outline, onOutlineChange, meterStyle, onMeterChange, live, onLiveChange,
+  outline, onOutlineChange, meterStyle, onMeterChange, live, onLiveChange, warnLive, onWarnLiveChange, restoreChat, onRestoreChatChange,
   codex,
   savePreference,
   autoResumeSessions,
@@ -204,6 +208,18 @@ export function SettingsModal({
                 </select>
               </label>
               <p className="rw-meta">{live ? "Окно Codex остаётся открытым. Перезапускается только сервер. Перед сменой заверши задачи." : "Перед сменой RITWICH предложит закрыть Codex. Повторный запуск зависит от настроек ниже."}</p>
+              {live && <>
+                <label className="rw-appearance">
+                  Восстанавливать текущий чат
+                  <input type="checkbox" checked={restoreChat} onChange={e => onRestoreChatChange(e.target.checked)} />
+                </label>
+                <p className="rw-meta">Для получения ссылки RITWICH ненадолго активирует Codex и использует буфер обмена.</p>
+                <label className="rw-appearance rw-warning-setting">
+                  Показывать предупреждение перед переключением
+                  <input type="checkbox" checked={warnLive} onChange={e => onWarnLiveChange(e.target.checked)} />
+                </label>
+                <p className="rw-meta">{warnLive ? "Перед сменой аккаунта RITWICH запросит подтверждение." : "Аккаунт сменится сразу. Незавершённые задачи прервутся."}</p>
+              </>}
               <p className="rw-meta">Для ручной смены в главном окне и в трее. Доступ к чатам зависит от аккаунта.</p>
             </div>
           </>}

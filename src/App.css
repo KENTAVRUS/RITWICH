@@ -248,3 +248,21 @@ button svg {flex-shrink:0}
 .rw-update .rw-release {background:var(--ink);color:var(--canvas);font-weight:600}
 .rw-update .rw-release:hover {background:var(--meter);color:var(--canvas)}
 @media(max-width:510px){.rw-update > div {flex-basis:75%}.rw-update {justify-content:flex-end}}
+
+.rw-thread-return {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  padding:12px 0;
+  margin-bottom:12px;
+  border-block:1px solid var(--line);
+  line-height:1.5;
+}
+.rw-thread-return span:first-child {margin-right:auto}
+.rw-live-dialog .rw-thread-return button {background:transparent;color:var(--ink);padding:4px 7px}
+.rw-live-toast {flex-wrap:wrap}
+.rw-thread-return input {width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--canvas);color:var(--ink)}
+.rw-skip-warning {display:flex;align-items:center;gap:8px;margin:14px 0;cursor:pointer}
+.rw-warning-setting {margin-top:14px;flex-wrap:nowrap;cursor:pointer}
+.rw-skip-warning input,.rw-warning-setting input {width:15px;height:15px;flex-shrink:0;accent-color:var(--ink);cursor:pointer}

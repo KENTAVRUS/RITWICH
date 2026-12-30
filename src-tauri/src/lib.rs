@@ -87,6 +87,7 @@ pub fn run() {
             commands::switch_account_if_current,
             commands::live_switch,
             commands::live_desktop_available,
+            commands::capture_current_chat,
             commands::get_live_active_account_info,
             delete_account,
             rename_account,
