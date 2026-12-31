@@ -1,3 +1,5 @@
+import {memo, useLayoutEffect, useRef, useState} from "react";
+import {meterDots} from "../lib/meterDots";
 import type { UsageInfo } from "../types";
 import { formatUsageError } from "../lib/usageError";
 
@@ -37,11 +39,36 @@ export function formatWindowDuration(minutes: number | null | undefined): string
   return `${minutes} мин`;
 }
 
+const DotGrid = memo(function DotGrid({value}:{value:number}) {
+  const ref=useRef<SVGSVGElement>(null);
+  const [size,setSize]=useState({width:0,height:0});
+  useLayoutEffect(()=>{
+    const svg=ref.current!;
+    const observer=new ResizeObserver(([entry])=>{
+      const {width,height}=entry.contentRect;
+      setSize({width,height});
+    });
+    observer.observe(svg);
+    return ()=>observer.disconnect();
+  },[]);
+  const {count,filled,radius}=meterDots(size.width,size.height,value);
+  return (
+    <svg ref={ref} className="rw-dots" aria-hidden="true" width="100%" height="100%">
+      {Array.from({length:count},(_,i)=>
+        <circle key={i} cx={((2*Math.floor(i/2)+1)*100/count)+"%"} cy={i%2?"75%":"25%"}
+          r={radius} fill={i<filled?"var(--meter)":"var(--track)"}/>
+      )}
+    </svg>
+  );
+});
+
 export function QuotaMeter({ value, label }: { value: number; label: string }) {
+  const percent=Number.isFinite(value)?Math.min(100,Math.max(0,value)):0;
   return (
     <span className="rw-meter" role="meter" aria-label={label}
-      aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}>
-      <span style={{ width: `${value}%` }} />
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+      <span className="rw-meter-line" style={{ width: percent+"%" }} />
+      <DotGrid value={percent}/>
     </span>
   );
 }

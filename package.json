@@ -1,7 +1,7 @@
 {
   "name": "ritwich",
   "private": true,
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "Менеджер аккаунтов и лимитов Codex для Windows",
   "type": "module",
   "scripts": {

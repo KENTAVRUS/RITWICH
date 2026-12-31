@@ -2,7 +2,7 @@ import type { AccountInfo, CodexProcessInfo, UsageInfo } from "../types";
 import { desktopReopenArgs, finishForceClose } from "./desktopReopen.ts";
 import { finishSessionRecovery, type RecoveryProgress, type RecoveryState } from "./sessionRecovery.ts";
 
-export const AUTO_SWITCH_STORAGE_KEY = "auto-switch-exhausted-codex-account";
+export const AUTO_SWITCH_STORAGE_KEY = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows") ? "ritwich.auto.enabled.v4" : "auto-switch-exhausted-codex-account";
 export const AUTO_SWITCH_INTERVAL_MS = 60_000;
 export const AUTO_SWITCH_COOLDOWN_MS = 5 * 60_000;
 

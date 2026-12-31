@@ -1,6 +1,6 @@
 [package]
 name = "ritwich"
-version = "0.3.0"
+version = "1.0.0"
 description = "RITWICH — Codex account manager for Windows"
 authors = ["KENTAVRUS"]
 edition = "2021"

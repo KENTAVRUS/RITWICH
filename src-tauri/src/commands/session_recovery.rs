@@ -10,6 +10,9 @@ use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
+#[path = "auto_chat.rs"]
+pub mod auto_chat;
+
 #[path = "goal_helper_tree.rs"]
 mod goal_helper_tree;
 

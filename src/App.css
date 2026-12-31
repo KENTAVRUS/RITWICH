@@ -63,7 +63,14 @@ button svg {flex-shrink:0}
 .rw-section > h2, .rw-section > .flex {padding-bottom:10px; margin:0}
 .rw-section select, .rw-activity select {background:var(--canvas); color:var(--ink); border:1px solid var(--line); box-shadow:none; border-radius:6px; font-size:12px; padding-block:5px}
 .rw-appearance {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:14px}
-.rw-appearance select {width:46%; min-width:118px; color:var(--ink); font-size:13px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--canvas)}
+.rw-settings select, .rw-settings option, .rw-settings-action {
+  background:var(--canvas);
+  color:var(--ink);
+  border-color:var(--line);
+}
+.rw-settings-action:enabled:hover {background:var(--hover)}
+.rw-settings input[type=checkbox] {width:16px; height:16px; flex-shrink:0; accent-color:var(--ink)}
+.rw-appearance select {width:46%; min-width:118px; font-size:13px; padding:6px 8px; border-width:1px; border-radius:6px}
 .rw-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
 .rw-account {min-width:0; container-type:inline-size; padding:14px 16px; border:1px solid var(--line); border-radius:12px}
 .rw-account[data-current=true] {border-color:var(--track)}
@@ -98,19 +105,15 @@ button svg {flex-shrink:0}
 .rw-balance {white-space:nowrap}
 .rw-balance > :first-child {display:inline-block; width:calc(3ch + 1em); text-align:right}
 .rw-meta,.rw-stat > div:first-child, .rw-account .text-gray-400:not(button) {color:var(--muted)}
-.rw-sample {display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:8px}
+.rw-sample {background:var(--canvas); display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:8px}
 .rw-meter {display:block; width:100%; min-width:0; height:4px; background:var(--track); border-radius:5px; overflow:hidden}
-.rw-meter > span {display:block; height:100%; background:var(--meter); transition:width .32s ease-out}
-/* Mask both layers together to keep the dot grid stationary as the quota changes. */
-@media (forced-colors: none) {
-  .rw-app[data-meter=dots] .rw-meter {
-    height:14px; border-radius:0;
-    mask:radial-gradient(circle, #000 2.1px, transparent 2.65px) 0 0 / 8px 7px round repeat;
-  }
-}
+.rw-meter-line {display:block; height:100%; background:var(--meter); transition:width .32s ease-out}
+.rw-dots {display:none}
+.rw-app[data-meter=dots] .rw-meter {height:14px; border-radius:0; background:transparent}
+.rw-app[data-meter=dots] .rw-meter-line {display:none}
+.rw-app[data-meter=dots] .rw-dots {display:block}
 @media (forced-colors: active) {
-  .rw-meter {forced-color-adjust:none; background:GrayText}
-  .rw-meter > span {background:Highlight}
+  .rw-meter {forced-color-adjust:none; --track:GrayText; --meter:Highlight}
 }
 .rw-actions {display:flex; align-items:center; gap:4px; margin-top:10px}
 .rw-account .rw-actions > button:first-child {justify-content:flex-start; color:var(--ink); padding:6px 9px; flex:1; min-width:0}
@@ -181,7 +184,7 @@ button svg {flex-shrink:0}
 .rt-title {font-weight:600; font-size:13px}
 .rt-title .rw-plan {font-size:10px; padding:1px 7px; font-weight:500}
 .rt-window {display:grid; grid-template-columns:minmax(0,1fr); gap:3px; font-size:11px}
-.rt-shell[data-meter=dots] .rt-window .rw-meter {height:12px; mask-size:7px 6px}
+.rt-shell[data-meter=dots] .rt-window .rw-meter {height:12px}
 .rt-stats {display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11px}
 .rt-stats > span {display:flex; flex-direction:column; padding:4px 8px}
 .rt-stats strong {font-size:12px; font-weight:600}
@@ -193,6 +196,8 @@ button svg {flex-shrink:0}
 .rt-shell button:enabled:hover,.rt-shell .rt-head button[aria-pressed=true],
 .rt-shell[data-outline=inset] .rt-row:enabled:hover {background:var(--hover); color:var(--ink)}
 .rw-method,.rw-live-dialog,.rw-live-toast {background:var(--canvas);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:14px}
+.rw-restart summary {cursor:pointer;font-size:14px;font-weight:550}
+.rw-restart[open] summary {margin-bottom:14px}
 .rw-method p {font-size:12px;line-height:1.5;margin-top:8px}
 .rw-live-dialog {width:min(410px,94vw);padding:22px;font-size:13px;overflow-wrap:anywhere}
 .rw-live-dialog h2 {font-size:16px;font-weight:600}
@@ -266,3 +271,23 @@ button svg {flex-shrink:0}
 .rw-skip-warning {display:flex;align-items:center;gap:8px;margin:14px 0;cursor:pointer}
 .rw-warning-setting {margin-top:14px;flex-wrap:nowrap;cursor:pointer}
 .rw-skip-warning input,.rw-warning-setting input {width:15px;height:15px;flex-shrink:0;accent-color:var(--ink);cursor:pointer}
+.rw-auto-dialog{color:var(--ink);background:var(--canvas);border:1px solid var(--line);border-radius:15px;width:min(450px,94vw);padding:21px;font-size:13px;overflow-wrap:anywhere;max-height:92vh;overflow:auto;scrollbar-width:none}
+.rw-auto-dialog h2{font-size:17px;font-weight:600;margin-bottom:14px}
+.rw-auto-dialog>p,.rw-auto-dialog>.rw-method{margin-bottom:14px}
+.rw-auto-dialog label{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.rw-auto-dialog .rw-method label{justify-content:space-between}
+.rw-auto-dialog input[type=checkbox]{width:16px;height:16px;accent-color:var(--ink)}
+.rw-auto-dialog button,.rw-top .rw-auto-toggle,.rw-auto-dialog input[type=text]{border:1px solid var(--line);color:var(--ink);background:var(--canvas);padding:7px 12px;border-radius:9px;font-size:13px;cursor:pointer}
+.rw-auto-dialog input[type=text]{width:100%;margin-top:5px;cursor:text}
+.rw-auto-dialog button:disabled,.rw-auto-dialog input:disabled{opacity:.5}
+.rw-auto-dialog button:hover,.rw-top .rw-auto-toggle:hover{background:var(--hover)}
+.rw-top .rw-auto-toggle{display:inline-flex;align-items:center;gap:7px;height:32px;white-space:nowrap}
+.rw-auto-toggle svg{width:16px;height:16px}
+.rw-auto-dialog .rw-confirm-auto,.rw-auto-dialog button[aria-pressed=true],.rw-top .rw-auto-toggle[aria-pressed=true]{background:var(--ink);color:var(--canvas)}
+.rw-strategies{display:flex;gap:4px;padding:4px;margin:10px 0;border:1px solid var(--line);border-radius:11px}
+.rw-strategies button{flex:1;padding:6px 2px;border:0}
+.rw-rank{display:grid;grid-template-columns:1.55fr 1fr 1fr;padding:6px 9px;gap:5px;border-radius:7px;font-variant-numeric:tabular-nums}
+.rw-rank span:not(:first-child){text-align:right}
+.rw-rank[data-first=true]{background:var(--hover);font-weight:600}
+.rw-auto-info{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px;padding:11px 14px;border:1px solid var(--line);border-radius:12px;margin-bottom:14px}
+.rw-auto-info button{margin-left:auto;cursor:pointer}

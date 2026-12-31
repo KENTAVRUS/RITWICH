@@ -23,7 +23,7 @@ export async function detectThread(capture: () => Promise<string | null>, report
   try {
     const link = await capture();
     const id = link ? localThreadId(link) : undefined;
-    if (!id) report?.(captureMessage("link"));
+    if (!id) report?.(invalidLinkMessage(link || ""));
     return id;
   } catch (reason) {
     report?.(captureMessage(reason));
@@ -31,12 +31,17 @@ export async function detectThread(capture: () => Promise<string | null>, report
   }
 }
 
+export function invalidLinkMessage(link: string) {
+  return captureMessage(/^(?:https:\/\/chatgpt\.com\/|chatgpt:\/\/)/i.test(link.trim()) ? "cloud" : "link");
+}
+
 function captureMessage(reason: unknown): string {
   switch (reason) {
     case "server": return "Сервер Codex ещё не готов.";
     case "window": return "Окно Codex не найдено.";
-    case "multiple": return "Открыто несколько окон Codex. Оставь одно или вставь ссылку.";
-    case "owner": return "Окно RITWICH не было активным.";
+    case "multiple": return "Открыто несколько окон Codex. Выведи нужное на передний план или вставь ссылку.";
+    case "owner": return "Открой на переднем плане Codex или RITWICH.";
+    case "cloud": return "Ссылка ChatGPT не подтверждает локальный чат. Нужна ссылка codex://threads/…";
     case "focus": return "Не удалось активировать Codex. Разверни окно и повтори.";
     case "keys": return "Отпусти клавиши и повтори.";
     case "shortcut": return "Windows не передала сочетание клавиш в Codex.";

@@ -1,3 +1,5 @@
+import {AutoDialog} from "./components/AutoDialog";
+import {loadOptions, optionsKey, strategies, type ChatPin} from "./lib/liveAuto";
 import { networkFailure } from "./lib/usageRecovery";
 import { TokenMap } from "./components/TokenMap";
 import { livePlan, readLiveWarning, warningKey } from "./lib/liveWarning";
@@ -12,6 +14,8 @@ import { useAccounts } from "./hooks/useAccounts";
 import { useDesktopReopen } from "./hooks/useDesktopReopen";
 import { useCodexClosePreference } from "./hooks/useCodexClosePreference";
 import { SessionRecoveryPanel } from "./components/SessionRecoveryPanel";
+import { TrainingDialog } from "./components/TrainingDialog";
+import { lessons, readTrainingProgress, trainingKey, type TrainingProgress } from "./lib/training";
 import { SettingsModal } from "./components/SettingsModal";
 import { desktopReopenArgs, finishForceClose } from "./lib/desktopReopen";
 import { useForceCloseCodexProcesses } from "./hooks/useForceCloseCodexProcesses";
@@ -268,8 +272,29 @@ function App() {
     setListState(prev => ({ ...prev, ...next })), []);
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [training, setTraining] = useState(readTrainingProgress);
+  const [trainingOpen, setTrainingOpen] = useState(() =>
+    isTauriRuntime() && navigator.userAgent.includes("Windows") && !training.hidden
+  );
+  const [trainingSaveError, setTrainingSaveError] = useState(false);
+  function updateTraining(next: TrainingProgress) {
+    setTraining(next);
+    try {
+      localStorage.setItem(trainingKey, JSON.stringify(next));
+      setTrainingSaveError(false);
+    } catch {
+      setTrainingSaveError(true);
+    }
+  }
   const [autoResumeSessions, setAutoResumeSessions] = useState(() => readAutoResumeSessions());
   const [recoveryState, setRecoveryState] = useState<RecoveryState | null>(null);
+  const [chatPin,setChatPin]=useState<ChatPin>();
+  const activeProfile=accounts.find(a=>a.is_active)?.id;
+  useEffect(()=>{
+    if (chatPin && activeProfile && activeProfile!==chatPin.sourceId) setChatPin(undefined);
+  },[activeProfile,chatPin]);
+  const [autoOptions,setAutoOptions]=useState(loadOptions);
+  const [autoPanel,setAutoPanel]=useState<"settings"|"confirm"|null>(null);
   const [autoSwitchEnabled, setAutoSwitchEnabled] = useState(readAutoSwitchEnabled);
   const autoSwitchEnabledRef = useRef(autoSwitchEnabled);
   autoSwitchEnabledRef.current = autoSwitchEnabled;
@@ -283,6 +308,7 @@ function App() {
     let unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
       const stop = await listen("desktop-reopen-settings-requested", () => {
+        setTrainingOpen(false);
         setIsSettingsOpen(true);
       });
       if (disposed) stop();
@@ -683,6 +709,7 @@ function App() {
   useEffect(() => {
     traySwitchRef.current = async (accountId: string) => {
       if (switchingId || livePrompt || forceCloseConfirmOpen || forceCloseInFlightRef.current || autoSwitcher.switching.current) return;
+      setTrainingOpen(false);
       setIsSettingsOpen(false);
       await handleSwitch(accountId);
     };
@@ -939,7 +966,17 @@ function App() {
 
   const autoSwitcher = useQuotaAutoSwitch({
     enabled: autoSwitchEnabled,
-    blocked: () => forceCloseInFlightRef.current || switchingId !== null || !!livePrompt || forceCloseConfirmOpen || isSettingsOpen || isAddModalOpen || reloginAccount !== null || loading,
+    activeId: activeProfile,
+    readUsage: refreshSingleUsage,
+    pin: chatPin,
+    liveOptions: navigator.userAgent.includes("Windows") ? autoOptions : undefined,
+    changed: async () => {
+      setChatPin(undefined);
+      await loadAccounts(true);
+      void import("@tauri-apps/api/event").then(({emit}) => emit("accounts-changed")).catch(()=>{});
+      setUndo(null);
+    },
+    blocked: () => !!autoPanel || forceCloseInFlightRef.current || switchingId !== null || !!livePrompt || forceCloseConfirmOpen || isSettingsOpen || isAddModalOpen || reloginAccount !== null || loading,
     switchAccount: async (target, sourceId, reopen) => {
       if (reopen) {
         if (forceCloseInFlightRef.current) throw new Error("Another close or switch is in progress");
@@ -980,8 +1017,14 @@ function App() {
     },
   });
 
+  const requestAuto = (enabled:boolean) => {
+    if (enabled && navigator.userAgent.includes("Windows") && autoOptions.ask) { setAutoPanel("confirm"); return; }
+    saveAutoSwitchEnabled(enabled);
+  };
+
   const saveAutoSwitchEnabled = (enabled: boolean) => {
     try {
+      if (!enabled) { autoSwitcher.cancelCheck(); setChatPin(undefined); }
       window.localStorage.setItem(AUTO_SWITCH_STORAGE_KEY, String(enabled));
       autoSwitchEnabledRef.current = enabled;
       setAutoSwitchEnabled(enabled);
@@ -1442,6 +1485,7 @@ function App() {
     }
   };
 
+  const showTraining = trainingOpen && !closeBehaviorPromptOpen && !livePrompt && !forceCloseConfirmOpen;
   const hasRunningProcesses = processInfo && processInfo.count > 0;
   const pendingSwitchAccount = useMemo(
     () => accounts.find((account) => account.id === pendingSwitchAccountId),
@@ -1528,7 +1572,7 @@ function App() {
           )}
         </div>
 
-        <div className="rw-top max-w-[1440px] mx-auto px-6">
+        <div inert={showTraining} className="rw-top max-w-[1440px] mx-auto px-6">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="min-w-0">
@@ -1616,6 +1660,9 @@ function App() {
                 </button>
               )}
 
+              {navigator.userAgent.includes("Windows") && <button className="rw-auto-toggle" type="button"
+                aria-pressed={autoSwitchEnabled} title="Автоматическое переключение аккаунтов"
+                onClick={()=>requestAuto(!autoSwitchEnabled)}><Glyph name="auto"/>Авто · {autoSwitchEnabled?"вкл.":"выкл."}</button>}
               <button type="button" className="h-10" title="Настройки" aria-label="Настройки"
                 aria-haspopup="dialog" onClick={() => setIsSettingsOpen(true)}>
                 <Glyph name="settings" />
@@ -1710,14 +1757,16 @@ function App() {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-[1440px] mx-auto px-6 pt-4 pb-8">
+      <main inert={showTraining} className="max-w-[1440px] mx-auto px-6 pt-4 pb-8">
         {autoSwitchEnabled && (
-          <section aria-label="Automatic account switching" className="mb-4 rounded-xl border border-gray-200 bg-white p-4 text-sm dark:border-gray-700 dark:bg-gray-900">
-            <div className="flex justify-between gap-4">
-              <h2 className="font-semibold">Автоматическое переключение</h2>
-              <button onClick={() => saveAutoSwitchEnabled(false)} className="underline">Выключить</button>
-            </div>
-            <p role="status" className="mt-2 text-gray-600 dark:text-gray-300">{autoSwitcher.status}</p>
+          <section className="rw-auto-info" aria-label="Авторежим">
+            <strong>Авторежим{navigator.userAgent.includes("Windows") && " · "+strategies[autoOptions.strategy]}</strong>
+            <span className="rw-meta" role="status">{autoSwitcher.status}</span>
+            {navigator.userAgent.includes("Windows") && <>
+              {chatPin && <span>Чат · …{chatPin.sessionId.slice(-6)}</span>}
+              <span className="rw-meta">Каждые 30 с{autoSwitcher.lastCheck && " · Проверка в "+autoSwitcher.lastCheck}</span>
+              <button disabled={autoSwitcher.busy} onClick={()=>setAutoPanel("settings")}>Настроить</button>
+            </>}
           </section>
         )}
         {recoveryState && (
@@ -1836,8 +1885,30 @@ function App() {
         </div>
       )}
 
+      {autoPanel && <AutoDialog options={autoOptions} accounts={accounts} masked={maskedAccounts}
+        pin={chatPin} confirm={autoPanel==="confirm"} close={()=>setAutoPanel(null)}
+        save={(value,pin)=>savePreference(()=>{
+          autoSwitcher.cancelCheck();
+          localStorage.setItem(optionsKey,JSON.stringify(value));
+          setAutoOptions(value);
+          setChatPin(pin);
+          if(autoPanel==="confirm") saveAutoSwitchEnabled(true);
+          setAutoPanel(null);
+        })}/>}
+      {showTraining && (
+        <TrainingDialog progress={training} onChange={updateTraining} saveError={trainingSaveError}
+          onClose={() => setTrainingOpen(false)} />
+      )}
       {isSettingsOpen && (
         <SettingsModal
+          trainingHidden={training.hidden}
+          trainingSaveError={trainingSaveError}
+          onTrainingHiddenChange={hidden => updateTraining({ ...training, hidden })}
+          onStartTraining={() => {
+            updateTraining({ ...training, lesson: lessons[0].id });
+            setIsSettingsOpen(false);
+            setTrainingOpen(true);
+          }}
           outline={outline}
           onOutlineChange={setOutline}
           meterStyle={meterStyle}
@@ -1860,7 +1931,9 @@ function App() {
           autoResumeSessions={autoResumeSessions}
           onAutoResumeSessionsChange={saveAutoResumeSessions}
           autoSwitchEnabled={autoSwitchEnabled}
-          onAutoSwitchEnabledChange={saveAutoSwitchEnabled}
+          onAutoSwitchEnabledChange={requestAuto}
+          autoStrategy={strategies[autoOptions.strategy]}
+          openAutoSettings={()=>setAutoPanel("settings")}
           onClose={() => setIsSettingsOpen(false)}
         />
       )}
@@ -1876,7 +1949,7 @@ function App() {
           reopen={desktopReopen}
           isClosing={isForceClosingCodex}
           busy={isForceClosingCodex || autoSwitcher.busy}
-          reopenNote="Terminal and IDE sessions will not reopen."
+          reopenNote="Сеансы терминала и IDE не откроются повторно."
           onCancel={() => {
             setPendingSwitchAccountId(null);
             setForceCloseConfirmOpen(false);
@@ -1893,16 +1966,16 @@ function App() {
                   disabled={isCompletingForceClose || desktopReopen.checking || !desktopReopen.available || !desktopReopen.reopen}
                   className="mt-0.5 h-4 w-4 shrink-0 accent-orange-600 disabled:opacity-50"
                 />
-                Auto-resume interrupted conversations after switching
+                Продолжать диалоги после перезапуска
               </label>
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 {desktopReopen.checking
-                  ? "Checking whether Codex desktop can reopen…"
+                  ? "Проверяем возможность повторного запуска Codex…"
                   : !desktopReopen.available
-                    ? "Requires a supported Codex desktop app to reopen."
+                    ? "Для этого нужно установленное приложение Codex с поддержкой перезапуска."
                     : !desktopReopen.reopen
-                      ? "Enable desktop reopening to auto-resume conversations. You can change this in Settings."
-                      : "Continue quota-stopped chats and, on macOS and Windows, running chats interrupted by the restart. This preference is saved in Settings."}
+                      ? "Чтобы продолжить диалоги, включи повторный запуск Codex."
+                      : "Codex возобновит недавние диалоги, прерванные из-за лимита или перезапуска. Выбор сохранится в настройках."}
               </p>
             </div>
           )}

@@ -24,6 +24,10 @@ unsafe fn snapshot() -> Option<Vec<u16>> {
         format = EnumClipboardFormats(format);
         if !matches!(format, 1 | 7 | TEXT | 16) { return None; }
     }
+    read_unicode()
+}
+
+unsafe fn read_unicode() -> Option<Vec<u16>> {
     let data = GetClipboardData(TEXT);
     if data.is_null() { return None; }
     let size = GlobalSize(data) / 2;
@@ -103,12 +107,19 @@ unsafe fn copy_link(target: HWND, owner: HWND, root: u32) -> Result<String, &'st
             if GetClipboardSequenceNumber()==before { continue; }
             let Some(_lock)=lock(owner) else { continue };
             if pid(GetClipboardOwner())!=root { return Err("changed"); }
-            let link = snapshot().ok_or("link")?;
+            // The new clipboard belongs to the verified desktop. Its link can
+            // have HTML alongside plain text, unlike the user's saved data.
+            let link = read_unicode().ok_or("link")?;
             let text = String::from_utf16(link.strip_suffix(&[0]).ok_or("link")?).map_err(|_|"link")?;
-            if !text.starts_with("codex://") { return Err("link"); }
+            let text = text.trim();
+            let lower = text.to_ascii_lowercase();
+            let cloud = lower.starts_with("https://chatgpt.com/") || lower.starts_with("chatgpt://");
+            if !cloud && !lower.starts_with("codex://") { return Err("link"); }
             restore(&previous);
-            if text.len()>128 || !text.starts_with("codex://threads/") { return Err("link"); }
-            return Ok(text);
+            if GetForegroundWindow()!=target || pid(target)!=root { return Err("focus"); }
+            if cloud { return Err("cloud"); }
+            if text.len()>128 || !lower.starts_with("codex://threads/") { return Err("link"); }
+            return Ok(text.to_owned());
         }
     }
     Err("timeout")
@@ -118,7 +129,25 @@ pub(super) unsafe fn capture(root:u32) -> Result<String,&'static str> {
     let mut list=Windows{root,matches:vec![]};
     EnumWindows(Some(collect), &mut list as *mut Windows as LPARAM);
     if list.matches.is_empty() { return Err("window"); }
-    let &[target]=list.matches.as_slice() else { return Err("multiple") };
+    let foreground=GetForegroundWindow();
+    let target=match list.matches.as_slice() {
+        [one] => *one,
+        _ if list.matches.contains(&foreground) => foreground,
+        _ => return Err("multiple"),
+    };
+    // Monitoring often runs with Codex in front and RITWICH in the tray.
+    // Use our own message-only window for clipboard ownership, never a foreign HWND.
+    if foreground==target && IsIconic(target)==0 {
+        // Wait for the foreground window to settle, as in manual Live Switch.
+        sleep(Duration::from_millis(275));
+        if GetForegroundWindow()!=target { return Err("focus"); }
+        let owner=CreateWindowExW(0,windows_sys::w!("STATIC"),std::ptr::null(),0,0,0,0,0,
+            HWND_MESSAGE,std::ptr::null_mut(),std::ptr::null_mut(),std::ptr::null());
+        if owner.is_null() {return Err("owner");}
+        let result=copy_link(target,owner,root);
+        DestroyWindow(owner);
+        return result;
+    }
     // Tray actions can arrive before Windows has activated the main window.
     let owner=(0..24).find_map(|_| {
         let w=GetForegroundWindow();

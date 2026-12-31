@@ -1,3 +1,4 @@
+import { TrainingOptions } from "./TrainingDialog";
 import { QuotaMeter } from "./UsageBar";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KEEP_MINIMIZED_STORAGE_KEY, readKeepMinimized, type DesktopReopenPreference } from "../lib/desktopReopen";
@@ -21,7 +22,7 @@ interface CloseChoices {
   reopen: ReturnType<typeof useDesktopReopen>;
 }
 
-const SELECT_CLASS_NAME = "w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
+const SELECT_CLASS_NAME = "w-full rounded-lg border px-3 py-2 text-sm disabled:opacity-50";
 
 function SectionHeading({ children }: { children: string }) {
   return (
@@ -51,9 +52,9 @@ function CloseSettings({ appName, choices, savePreference, reopenHint }: {
         <option value="graceful">Обычное закрытие</option>
         <option value="force">Принудительное закрытие</option>
       </select>
-      <p className="text-sm text-gray-500 dark:text-gray-400">
-        При обычном закрытии {appName} успевает завершить работу. При принудительном закрытии можно потерять несохранённые данные.
-      </p>
+      {close.preference!=="graceful" && <p className="rw-meta">
+        При принудительном закрытии можно потерять несохранённые данные.
+      </p>}
       {reopen && <>
       <label htmlFor={reopenId} className="block text-sm font-medium text-gray-900 dark:text-gray-100">
         Снова открыть {appName} после закрытия
@@ -70,6 +71,10 @@ function CloseSettings({ appName, choices, savePreference, reopenHint }: {
 }
 
 interface SettingsModalProps {
+  trainingHidden: boolean;
+  trainingSaveError: boolean;
+  onTrainingHiddenChange: (hidden: boolean) => void;
+  onStartTraining: () => void;
   outline: string;
   onOutlineChange: (value: string) => void;
   meterStyle: string;
@@ -85,18 +90,21 @@ interface SettingsModalProps {
   savePreference: (save: () => void) => void;
   autoResumeSessions: boolean;
   onAutoResumeSessionsChange: (value: boolean) => void;
+  autoStrategy: string;
+  openAutoSettings: () => void;
   autoSwitchEnabled: boolean;
   onAutoSwitchEnabledChange: (value: boolean) => void;
   onClose: () => void;
 }
 
 export function SettingsModal({
+  trainingHidden, trainingSaveError, onTrainingHiddenChange, onStartTraining,
   outline, onOutlineChange, meterStyle, onMeterChange, live, onLiveChange, warnLive, onWarnLiveChange, restoreChat, onRestoreChatChange,
   codex,
   savePreference,
   autoResumeSessions,
   onAutoResumeSessionsChange,
-  autoSwitchEnabled,
+  autoStrategy, openAutoSettings, autoSwitchEnabled,
   onAutoSwitchEnabledChange,
   onClose,
 }: SettingsModalProps) {
@@ -189,16 +197,53 @@ export function SettingsModal({
   const changeTrayTitle = (change: Partial<TrayTitle>) =>
     void changeDisplaySetting("set_tray_title", { title: { ...trayTitle, ...change } });
 
+  const windowsDesktop = desktop && navigator.userAgent.includes("Windows");
+  const restartSettings = (
+    <div className="space-y-3">
+      <CloseSettings
+        appName="Codex"
+        choices={codex}
+        savePreference={savePreference}
+        reopenHint={windowsDesktop
+          ? live ? "Эти параметры относятся к кнопке «Закрыть». Live Switch и авторежим оставляют окно открытым."
+                 : "Применяется при закрытии Codex и классической смене аккаунта."
+          : "Codex в Windows и macOS можно открыть после успешного переключения."}
+      />
+      {windowsDesktop && codex.reopen.preference !== "never" && <>
+        <label className="rw-appearance rw-warning-setting">
+          Сохранять свёрнутое состояние
+          <input type="checkbox" checked={keepMinimized} onChange={event=>saveKeepMinimized(event.target.checked)} />
+        </label>
+        {minimizedError && <p role="alert">Не удалось сохранить настройку окна.</p>}
+      </>}
+      {(!windowsDesktop || (!live && codex.reopen.preference !== "never")) && <>
+        <label className="rw-appearance rw-warning-setting">
+          Продолжать диалоги после перезапуска
+          <input type="checkbox" checked={autoResumeSessions} onChange={event=>onAutoResumeSessionsChange(event.target.checked)} />
+        </label>
+        <p className="rw-meta">После смены аккаунта и повторного запуска Codex возобновит недавние диалоги, прерванные из-за лимита или перезапуска.</p>
+      </>}
+    </div>
+  );
+
   return (
     <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl w-full max-w-md mx-4 shadow-xl">
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="rw-settings bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl w-full max-w-md mx-4 shadow-xl">
         <div className="p-5 border-b border-gray-100 dark:border-gray-800">
           <h2 id="settings-title" className="text-lg font-semibold text-gray-900 dark:text-gray-100">Настройки</h2>
         </div>
         <div className="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
-          {desktop && navigator.userAgent.includes("Windows") && <>
+          {windowsDesktop && <>
             <StartupSettings />
-            <SectionHeading>Переключение аккаунтов</SectionHeading>
+            <SectionHeading>Авторежим</SectionHeading>
+            <div className="rw-method">
+              <label className="rw-appearance">Переключать при исчерпании лимита
+                <input type="checkbox" checked={autoSwitchEnabled} onChange={e=>onAutoSwitchEnabledChange(e.target.checked)}/>
+              </label>
+              <p className="rw-meta">Проверка при включении, после смены аккаунта и каждые 30 секунд. Авторежим использует Live Switch и возврат в чат независимо от ручных настроек.</p>
+              <div className="rw-appearance mt-3"><span>Выбор · {autoStrategy}</span><button className="rw-settings-action rounded-lg border px-3 py-2 text-[13px]" onClick={openAutoSettings}>Настроить</button></div>
+            </div>
+            <SectionHeading>Ручное переключение</SectionHeading>
             <div className="rw-method">
               <label className="rw-appearance">
                 Способ переключения
@@ -220,7 +265,19 @@ export function SettingsModal({
                 </label>
                 <p className="rw-meta">{warnLive ? "Перед сменой аккаунта RITWICH запросит подтверждение." : "Аккаунт сменится сразу. Незавершённые задачи прервутся."}</p>
               </>}
-              <p className="rw-meta">Для ручной смены в главном окне и в трее. Доступ к чатам зависит от аккаунта.</p>
+            </div>
+            <details key={live ? "live" : "classic"} open={!live} className="rw-method rw-restart">
+              <summary>Закрытие и повторный запуск Codex</summary>
+              {restartSettings}
+            </details>
+          </>}
+          {windowsDesktop && <>
+            <SectionHeading>Обучение</SectionHeading>
+            <div className="rw-method">
+              <TrainingOptions hidden={trainingHidden} onChange={onTrainingHiddenChange} />
+              <button type="button" className="rw-settings-action mt-3 rounded-lg border px-3 py-2 text-sm"
+                onClick={onStartTraining}>Пройти обучение заново</button>
+              {trainingSaveError && <p role="alert">Не удалось сохранить настройки обучения.</p>}
             </div>
           </>}
           <SectionHeading>Оформление</SectionHeading>
@@ -306,53 +363,25 @@ export function SettingsModal({
                   </p>
                 </div>
                 <button type="button" onClick={handleCheckForUpdates}
-                  className="shrink-0 rounded-lg border border-gray-300 dark:border-gray-700 px-3 py-2 text-xs font-medium text-gray-900 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800">
+                  className="rw-settings-action shrink-0 rounded-lg border px-3 py-2 text-xs font-medium">
                   Проверить обновления
                 </button>
               </div>
             </>
           )}
-              <SectionHeading>Настройки Codex</SectionHeading>
-              <CloseSettings
-                appName="Codex"
-                choices={codex}
-                savePreference={savePreference}
-                reopenHint="Codex в Windows и macOS откроется после успешного переключения."
-              />
-              {desktop && /Windows/i.test(navigator.userAgent) && (
-                <>
-                  <label className="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
-                    <input type="checkbox" checked={keepMinimized} onChange={(event) => saveKeepMinimized(event.target.checked)} className="h-4 w-4 accent-orange-600" />
-                    Сохранять свёрнутое состояние Codex
-                  </label>
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    Если перед принудительным закрытием Codex был свёрнут, он откроется на панели задач. Иначе восстановятся размер и положение окна.
-                  </p>
-                  {minimizedError && <p role="alert" className="text-sm text-red-600 dark:text-red-300">Could not save the minimized window preference.</p>}
-                </>
-              )}
-              <label className="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
-                <input
-                  type="checkbox"
-                  checked={autoResumeSessions}
-                  onChange={(event) => onAutoResumeSessionsChange(event.target.checked)}
-                  className="h-4 w-4 accent-orange-600"
-                />
-                Продолжать прерванные диалоги после переключения
-              </label>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                При повторном открытии продолжать недавние диалоги, остановленные из-за лимита. В Windows и macOS также продолжать задачи, прерванные перезапуском. RITWICH проверяет, началось ли продолжение. Завершённые диалоги и чаты в ожидании ответа пропускаются.
-              </p>
+          {!windowsDesktop && <><SectionHeading>Настройки Codex</SectionHeading>{restartSettings}</>}
+              {!navigator.userAgent.includes("Windows") && <>
               <label className="flex items-start gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
-                <input type="checkbox" checked={autoSwitchEnabled} onChange={(event) => onAutoSwitchEnabledChange(event.target.checked)} disabled={!desktop} className="mt-0.5 h-4 w-4 shrink-0 accent-orange-600" />
+                <input type="checkbox" checked={autoSwitchEnabled} onChange={(event) => onAutoSwitchEnabledChange(event.target.checked)} disabled={!desktop} className="mt-0.5 h-4 w-4 shrink-0" />
                 Переключать аккаунт при исчерпании лимита
               </label>
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 RITWICH раз в минуту проверяет лимиты и выбирает следующий сохранённый аккаунт с доступным остатком. Если запущены только поддерживаемые сеансы, Codex закроется и откроется снова независимо от настройки ручного перезапуска. Восстановление диалогов зависит от опции выше. При принудительном закрытии возможна потеря данных. Расширения Codex в VS Code также прервут работу. Пауза 5 минут после переключения или ошибки.
               </p>
+              </>}
         </div>
         <div className="flex justify-end p-5 border-t border-gray-100 dark:border-gray-800">
-          <button onClick={onClose} disabled={saving} className="px-4 py-2 text-sm font-medium rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 disabled:opacity-50">Готово</button>
+          <button onClick={onClose} disabled={saving} className="rw-settings-action px-4 py-2 text-sm font-medium rounded-lg border disabled:opacity-50">Готово</button>
         </div>
       </div>
     </div>
@@ -384,11 +413,11 @@ function StartupSettings() {
   return <div className="rw-method">
     <label className="rw-appearance font-medium">
       Автозапуск с Windows
-      <input type="checkbox" className="h-4 w-4 accent-current" disabled={!mode || saving}
+      <input type="checkbox" className="h-4 w-4" disabled={!mode || saving}
         checked={enabled} onChange={e => save(e.target.checked ? "window" : "off")} />
     </label>
     {mode === "other" && <p className="rw-meta">Автозапуск настроен для другой копии RITWICH. Включи его здесь, чтобы заменить путь. <button className="underline" disabled={saving} onClick={() => save("off")}>Отключить старый</button></p>}
-    {enabled && <select className="mt-3 w-full rounded-md border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 p-2 text-sm"
+    {enabled && <select className={`mt-3 ${SELECT_CLASS_NAME}`}
       aria-label="Режим автозапуска" value={mode} disabled={saving}
       onChange={e => save(e.target.value as StartupMode)}>
       <option value="window">Открывать окно при входе в Windows</option>

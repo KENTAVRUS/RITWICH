@@ -1112,7 +1112,7 @@ pub fn live_desktop_available() -> Result<bool, String> {
     { Ok(false) }
 }
 
-// Manual only. Native tray and unattended switches retain the original safeguards.
+// Shared by manual Live Switch and confirmed quota transitions on Windows.
 #[tauri::command]
 pub async fn live_switch(account_id:String, expected_active_id:String) -> Result<bool,String> {
     #[cfg(not(windows))]
