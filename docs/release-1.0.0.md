@@ -14,7 +14,7 @@ RITWICH 1.0.0 для Windows x64 помогает следить за лимит
 
 ### Как запустить
 
-Для скачивания с GitHub нужен доступ к закрытому репозиторию. Встроенная проверка обновлений видит только публичные релизы.
+Архив с готовым приложением можно скачать без входа в GitHub.
 
 1. Скачайте ZIP по ссылке выше. Готовый EXE уже внутри.
 2. Если установлена предыдущая версия, закройте её через трей. Распакуйте архив в отдельную папку и запустите `RITWICH.exe`. Для работы нужны WebView2 Runtime и Visual C++ Redistributable x64.
@@ -22,4 +22,4 @@ RITWICH 1.0.0 для Windows x64 помогает следить за лимит
 
 **Важно.** Live Switch перезапускает локальный сервер Codex и может прервать незавершённые задачи. Доступ к чату зависит от профиля и рабочего пространства. История между аккаунтами не копируется. Файл `accounts.json` содержит данные входа в открытом виде. Храните его на защищённом устройстве.
 
-[Руководство](https://github.com/KENTAVRUS/RITWICH/blob/v1.0.0/README.md) · [Хранение данных](https://github.com/KENTAVRUS/RITWICH/blob/v1.0.0/SECURITY.md) · [Новости ROSARIA™](https://web.telegram.org/k/#@Rosaria_public)
+[Руководство](https://github.com/KENTAVRUS/RITWICH/blob/main/README.md) · [Хранение данных](https://github.com/KENTAVRUS/RITWICH/blob/v1.0.0/SECURITY.md) · [Новости ROSARIA™](https://web.telegram.org/k/#@Rosaria_public)
